@@ -152,9 +152,13 @@ int cbUtimens(const char* path, const struct timespec tv[2], struct fuse_file_in
 FuseAdapter::FuseAdapter(
     const IReadOnlyFilesystem& readFs,
     IMutableMetadataFilesystem* mutableFs,
-    IWritableFileContent* writableContent
+    IWritableFileContent* writableContent,
+    std::string statfsBackingPath
 )
-    : readFs_(readFs), mutableFs_(mutableFs), writableContent_(writableContent) {}
+    : readFs_(readFs),
+      mutableFs_(mutableFs),
+      writableContent_(writableContent),
+      statfsBackingPath_(std::move(statfsBackingPath)) {}
 
 int FuseAdapter::toErrno(FsError error) noexcept {
     switch (error) {
@@ -312,9 +316,40 @@ int FuseAdapter::statfs(const char* /*path*/, struct statvfs* st) const {
     if (st == nullptr) return -EINVAL;
 
     std::memset(st, 0, sizeof(*st));
+    if (mutableFs_ != nullptr) {
+        const char* target = statfsBackingPath_.empty() ? "/" : statfsBackingPath_.c_str();
+        struct statvfs host {};
+        if (::statvfs(target, &host) == 0) {
+            st->f_bsize = host.f_bsize != 0 ? host.f_bsize : 4096;
+            st->f_frsize = host.f_frsize != 0 ? host.f_frsize : 4096;
+            st->f_blocks = host.f_blocks;
+            st->f_bfree = host.f_bfree;
+            st->f_bavail = host.f_bavail;
+            st->f_files = host.f_files;
+            st->f_ffree = host.f_ffree;
+            st->f_favail = host.f_favail;
+            st->f_flag = 0;
+            st->f_namemax = 255;
+            return 0;
+        }
+        // Fallback when backing path cannot be queried
+        constexpr unsigned long kBlockSize = 4096;
+        constexpr fsblkcnt_t kOneTiBBlocks = (1ULL << 40) / kBlockSize;
+        st->f_bsize = kBlockSize;
+        st->f_frsize = kBlockSize;
+        st->f_blocks = kOneTiBBlocks;
+        st->f_bfree = kOneTiBBlocks;
+        st->f_bavail = kOneTiBBlocks;
+        st->f_files = 1000000;
+        st->f_ffree = 1000000;
+        st->f_favail = 1000000;
+        st->f_flag = 0;
+        st->f_namemax = 255;
+        return 0;
+    }
     st->f_bsize = 4096;
     st->f_frsize = 4096;
-    st->f_flag = (mutableFs_ == nullptr) ? ST_RDONLY : 0;
+    st->f_flag = ST_RDONLY;
     st->f_namemax = 255;
     return 0;
 }

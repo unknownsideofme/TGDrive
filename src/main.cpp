@@ -162,7 +162,7 @@ int main(int argc, char* argv[]) {
                           << " broken_refs=" << report.brokenUploadedRefs << "\n";
             }
 
-            tgdrive::FuseAdapter adapter(service, &service, &service);
+            tgdrive::FuseAdapter adapter(service, &service, &service, stagingDir);
             const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(true, true);
             const int rc = fuse_main(static_cast<int>(fuseArgv.size()), fuseArgv.data(), &ops, &adapter);
             uploader.waitForIdle();

@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 
 #include <cstddef>
+#include <string>
 
 #include "telegram_drive/interfaces/i_filesystem.hpp"
 
@@ -23,7 +24,8 @@ public:
     explicit FuseAdapter(
         const IReadOnlyFilesystem& readFs,
         IMutableMetadataFilesystem* mutableFs = nullptr,
-        IWritableFileContent* writableContent = nullptr
+        IWritableFileContent* writableContent = nullptr,
+        std::string statfsBackingPath = {}
     );
 
     [[nodiscard]] static int toErrno(FsError error) noexcept;
@@ -90,6 +92,7 @@ private:
     const IReadOnlyFilesystem& readFs_;
     IMutableMetadataFilesystem* mutableFs_;
     IWritableFileContent* writableContent_;
+    std::string statfsBackingPath_;
 };
 
 }  // namespace tgdrive

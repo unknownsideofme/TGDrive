@@ -174,6 +174,9 @@ TEST(FuseAdapterTest, mutableCallbacksForwardToMetadataFilesystem) {
     struct statvfs vfs {};
     ASSERT_EQ(adapter.statfs("/", &vfs), 0);
     EXPECT_EQ(vfs.f_flag & ST_RDONLY, 0UL);
+    EXPECT_GT(vfs.f_blocks, 0U);
+    EXPECT_GT(vfs.f_bavail, 0U);
+    EXPECT_GT(vfs.f_frsize, 0UL);
 
     ASSERT_EQ(adapter.mkdir("/Docs", 0755), 0);
     struct fuse_file_info fi {};
