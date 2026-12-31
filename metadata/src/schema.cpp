@@ -56,6 +56,29 @@ CREATE INDEX idx_files_parent
     ON files(parent_id) WHERE deleted_at IS NULL;
 )sql";
 
+constexpr const char* kMigrationV2Sql = R"sql(
+CREATE TABLE cache_entries (
+    file_id TEXT PRIMARY KEY,
+    local_path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    last_accessed INTEGER NOT NULL,
+    checksum TEXT,
+    cache_status TEXT NOT NULL
+);
+
+CREATE INDEX idx_cache_entries_lru
+    ON cache_entries(last_accessed ASC);
+)sql";
+
+void recordVersion(Database& db, int version, std::uint64_t nowEpochSec) {
+    auto stmt = db.prepare(
+        "INSERT INTO schema_version (version, applied_at) VALUES (?1, ?2);"
+    );
+    stmt.bindInt64(1, version);
+    stmt.bindInt64(2, static_cast<std::int64_t>(nowEpochSec));
+    stmt.execute();
+}
+
 }  // namespace
 
 int currentSchemaVersion(const Database& db) {
@@ -68,28 +91,31 @@ int currentSchemaVersion(const Database& db) {
 
 void migrateSchema(Database& db, std::uint64_t nowEpochSec) {
     db.exec(kSchemaVersionTableSql);
-    if (currentSchemaVersion(db) >= kLatestSchemaVersion) {
-        return;
+    int version = currentSchemaVersion(db);
+
+    if (version < 1) {
+        db.inTransaction([&] {
+            db.exec(kMigrationV1Sql);
+
+            auto seedRoot = db.prepare(
+                "INSERT INTO directories (id, inode, parent_id, name, created_at, modified_at) "
+                "VALUES (?1, 1, NULL, '/', ?2, ?2);"
+            );
+            seedRoot.bindText(1, kRootDirectoryId);
+            seedRoot.bindInt64(2, static_cast<std::int64_t>(nowEpochSec));
+            seedRoot.execute();
+
+            recordVersion(db, 1, nowEpochSec);
+        });
+        version = 1;
     }
 
-    db.inTransaction([&] {
-        db.exec(kMigrationV1Sql);
-
-        auto seedRoot = db.prepare(
-            "INSERT INTO directories (id, inode, parent_id, name, created_at, modified_at) "
-            "VALUES (?1, 1, NULL, '/', ?2, ?2);"
-        );
-        seedRoot.bindText(1, kRootDirectoryId);
-        seedRoot.bindInt64(2, static_cast<std::int64_t>(nowEpochSec));
-        seedRoot.execute();
-
-        auto recordVersion = db.prepare(
-            "INSERT INTO schema_version (version, applied_at) VALUES (?1, ?2);"
-        );
-        recordVersion.bindInt64(1, kLatestSchemaVersion);
-        recordVersion.bindInt64(2, static_cast<std::int64_t>(nowEpochSec));
-        recordVersion.execute();
-    });
+    if (version < 2) {
+        db.inTransaction([&] {
+            db.exec(kMigrationV2Sql);
+            recordVersion(db, 2, nowEpochSec);
+        });
+    }
 }
 
 }  // namespace tgdrive::metadata

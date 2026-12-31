@@ -16,6 +16,11 @@ constexpr const char* kRootId = "root";
 constexpr std::uint32_t kDirPermissions = 0755U;
 constexpr std::uint32_t kFilePermissions = 0644U;
 
+// shortcut: keep macOS AppleDouble sidecars local and out of cloud upload/cache budget until xattrs land in Milestone 8.
+bool isAppleDouble(std::string_view filename) noexcept {
+    return filename.rfind("._", 0) == 0;
+}
+
 NodeAttributes toAttributes(const DirectoryRecord& dir) {
     return NodeAttributes{
         .inode = dir.inode,
@@ -47,7 +52,8 @@ VirtualFsService::VirtualFsService(
     IdGeneratorFn nextId,
     IStagingStore* staging,
     IUploadScheduler* uploads,
-    IFileDownloader* downloader
+    IFileDownloader* downloader,
+    ICacheManager* cache
 )
     : directories_(directories),
       files_(files),
@@ -57,7 +63,8 @@ VirtualFsService::VirtualFsService(
       nextId_(nextId ? std::move(nextId) : defaultIdGenerator),
       staging_(staging),
       uploads_(uploads),
-      downloader_(downloader) {}
+      downloader_(downloader),
+      cache_(cache) {}
 
 void VirtualFsService::defaultTransaction(const std::function<void()>& fn) {
     fn();
@@ -239,6 +246,10 @@ Result<ByteBuffer> VirtualFsService::readFile(
 
         fileId = node.value().id;
         if (staging_ != nullptr && staging_->exists(fileId)) {
+            CachePinGuard pin(cache_, fileId);
+            if (cache_ != nullptr) {
+                cache_->recordHit(fileId);
+            }
             return staging_->readAt(fileId, offset, length);
         }
 
@@ -261,10 +272,25 @@ Result<ByteBuffer> VirtualFsService::readFile(
         };
     }
 
+    if (cache_ != nullptr) {
+        cache_->recordMiss();
+    }
+
     // Never hold mutex_ during remote download network I/O.
     const auto dlStatus = downloader_->ensureAvailable(pendingDownload);
     if (!dlStatus.hasValue()) {
         return Result<ByteBuffer>::fail(dlStatus.error());
+    }
+
+    CachePinGuard readPin(cache_, fileId);
+    if (cache_ != nullptr) {
+        cache_->recordEntry(
+            fileId,
+            pendingDownload.expectedSizeBytes,
+            pendingDownload.expectedSha256,
+            kCacheStatusCached
+        );
+        (void)cache_->evictIfNeeded(0);
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -415,6 +441,9 @@ Status VirtualFsService::rename(
     });
     if (existingFile.has_value()) {
         dirtyFiles_.erase(existingFile->id);
+        if (cache_ != nullptr) {
+            cache_->removeEntry(existingFile->id);
+        }
         if (staging_ != nullptr) {
             staging_->remove(existingFile->id);
         }
@@ -440,6 +469,9 @@ Status VirtualFsService::removeFile(std::string_view path) {
     const std::uint64_t now = clock_();
     runInTransaction_([&] { files_.softDelete(node.value().id, now); });
     dirtyFiles_.erase(node.value().id);
+    if (cache_ != nullptr) {
+        cache_->removeEntry(node.value().id);
+    }
     if (staging_ != nullptr) {
         staging_->remove(node.value().id);
     }
@@ -497,6 +529,7 @@ Result<std::size_t> VirtualFsService::writeFile(
         return Result<std::size_t>::fail(FsError::IsADirectory);
     }
 
+    CachePinGuard pin(cache_, node.value().id);
     const auto written = staging_->writeAt(node.value().id, offset, data, length);
     if (!written.hasValue()) {
         return written;
@@ -517,6 +550,9 @@ Result<std::size_t> VirtualFsService::writeFile(
             now
         );
     });
+    if (cache_ != nullptr && !isAppleDouble(node.value().name)) {
+        cache_->recordEntry(node.value().id, size.value(), std::nullopt, kCacheStatusDownloading);
+    }
     dirtyFiles_.insert(node.value().id);
     return written;
 }
@@ -540,6 +576,7 @@ Status VirtualFsService::truncateFile(std::string_view path, std::uint64_t newSi
         return Status::fail(FsError::IsADirectory);
     }
 
+    CachePinGuard pin(cache_, node.value().id);
     const auto truncStatus = staging_->truncate(node.value().id, newSize);
     if (!truncStatus.hasValue()) {
         return truncStatus;
@@ -555,6 +592,9 @@ Status VirtualFsService::truncateFile(std::string_view path, std::uint64_t newSi
             now
         );
     });
+    if (cache_ != nullptr && !isAppleDouble(node.value().name)) {
+        cache_->recordEntry(node.value().id, newSize, std::nullopt, kCacheStatusDownloading);
+    }
     dirtyFiles_.insert(node.value().id);
     return okStatus();
 }
@@ -580,8 +620,7 @@ Status VirtualFsService::flushFile(std::string_view path) {
     if (!dirtyFiles_.contains(node.value().id) || !staging_->exists(node.value().id)) {
         return okStatus();
     }
-    // shortcut: keep macOS AppleDouble sidecars local so Telegram is not polluted; revisit with xattrs in Milestone 8.
-    if (node.value().name.rfind("._", 0) == 0) {
+    if (isAppleDouble(node.value().name)) {
         dirtyFiles_.erase(node.value().id);
         return okStatus();
     }
@@ -628,14 +667,22 @@ void VirtualFsService::recordUploadConfirmed(
     std::string_view sha256,
     std::uint64_t sizeBytes
 ) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!files_.findById(fileId).has_value()) {
-        return;
+    bool updated = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!files_.findById(fileId).has_value()) {
+            return;
+        }
+        const std::uint64_t now = clock_();
+        runInTransaction_([&] {
+            files_.markUploaded(fileId, chatId, messageId, sha256, sizeBytes, now);
+        });
+        updated = true;
     }
-    const std::uint64_t now = clock_();
-    runInTransaction_([&] {
-        files_.markUploaded(fileId, chatId, messageId, sha256, sizeBytes, now);
-    });
+    if (updated && cache_ != nullptr) {
+        cache_->recordEntry(fileId, sizeBytes, sha256, kCacheStatusCached);
+        (void)cache_->evictIfNeeded(0);
+    }
 }
 
 void VirtualFsService::recordUploadFailed(std::string_view fileId) {
@@ -650,6 +697,15 @@ void VirtualFsService::recordUploadFailed(std::string_view fileId) {
 bool VirtualFsService::isFileDeleted(std::string_view fileId) const {
     std::lock_guard<std::mutex> lock(mutex_);
     return !files_.findById(fileId).has_value();
+}
+
+bool VirtualFsService::isFileEvictable(std::string_view fileId) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (dirtyFiles_.contains(std::string(fileId))) {
+        return false;
+    }
+    const auto file = files_.findById(fileId);
+    return file.has_value() && file->remoteStatus == kRemoteStatusUploaded;
 }
 
 }  // namespace tgdrive

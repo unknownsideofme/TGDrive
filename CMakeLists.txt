@@ -25,6 +25,7 @@ add_library(tgdrive_metadata
     metadata/src/inode_manager.cpp
     metadata/src/directory_repository.cpp
     metadata/src/file_repository.cpp
+    metadata/src/cache_repository.cpp
 )
 target_include_directories(tgdrive_metadata PUBLIC metadata/include)
 target_link_libraries(tgdrive_metadata PUBLIC tgdrive_core PkgConfig::SQLITE3)
@@ -34,6 +35,7 @@ add_library(tgdrive_storage
     storage/src/staging_store.cpp
     storage/src/upload_manager.cpp
     storage/src/download_manager.cpp
+    storage/src/cache_manager.cpp
 )
 target_include_directories(tgdrive_storage PUBLIC storage/include)
 target_link_libraries(tgdrive_storage PUBLIC tgdrive_core)
@@ -67,6 +69,7 @@ add_executable(tgdrive_unit_tests
     tests/unit/test_ipc_storage_backend.cpp
     tests/unit/test_staging_and_upload.cpp
     tests/unit/test_download_manager.cpp
+    tests/unit/test_cache_engine.cpp
 )
 target_link_libraries(
     tgdrive_unit_tests

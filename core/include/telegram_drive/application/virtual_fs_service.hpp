@@ -8,6 +8,7 @@
 #include <string_view>
 #include <unordered_set>
 
+#include "telegram_drive/interfaces/i_cache.hpp"
 #include "telegram_drive/interfaces/i_filesystem.hpp"
 #include "telegram_drive/interfaces/i_repositories.hpp"
 #include "telegram_drive/interfaces/i_storage_services.hpp"
@@ -32,7 +33,8 @@ public:
         IdGeneratorFn nextId = defaultIdGenerator,
         IStagingStore* staging = nullptr,
         IUploadScheduler* uploads = nullptr,
-        IFileDownloader* downloader = nullptr
+        IFileDownloader* downloader = nullptr,
+        ICacheManager* cache = nullptr
     );
 
     [[nodiscard]] Result<NodeAttributes> getAttributes(std::string_view path) const override;
@@ -72,6 +74,7 @@ public:
     );
     void recordUploadFailed(std::string_view fileId);
     [[nodiscard]] bool isFileDeleted(std::string_view fileId) const;
+    [[nodiscard]] bool isFileEvictable(std::string_view fileId) const;
 
 private:
     static void defaultTransaction(const std::function<void()>& fn);
@@ -106,6 +109,7 @@ private:
     IStagingStore* staging_;
     IUploadScheduler* uploads_;
     IFileDownloader* downloader_;
+    ICacheManager* cache_;
     std::unordered_set<std::string> dirtyFiles_;
     mutable std::mutex mutex_;
 };

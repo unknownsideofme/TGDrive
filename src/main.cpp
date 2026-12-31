@@ -11,10 +11,12 @@
 #include "telegram_drive/ipc/ipc_storage_backend.hpp"
 #include "telegram_drive/ipc/unix_socket_client.hpp"
 #include "telegram_drive/metadata/database.hpp"
+#include "telegram_drive/metadata/cache_repository.hpp"
 #include "telegram_drive/metadata/directory_repository.hpp"
 #include "telegram_drive/metadata/file_repository.hpp"
 #include "telegram_drive/metadata/inode_manager.hpp"
 #include "telegram_drive/metadata/schema.hpp"
+#include "telegram_drive/storage/cache_manager.hpp"
 #include "telegram_drive/storage/download_manager.hpp"
 #include "telegram_drive/storage/staging_store.hpp"
 #include "telegram_drive/storage/upload_manager.hpp"
@@ -23,12 +25,13 @@ int main(int argc, char* argv[]) {
     std::string dbPath;
     std::string stagingDir;
     std::string socketPath;
+    std::uint64_t maxCacheBytes = 512ULL * 1024ULL * 1024ULL;
     std::vector<char*> fuseArgv;
     fuseArgv.push_back(argv[0]);
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
-        if ((arg == "--db" || arg == "--staging" || arg == "--socket") && i + 1 >= argc) {
+        if ((arg == "--db" || arg == "--staging" || arg == "--socket" || arg == "--max-cache-bytes") && i + 1 >= argc) {
             std::cerr << "Error: " << arg << " requires a value\n";
             return 1;
         }
@@ -42,6 +45,10 @@ int main(int argc, char* argv[]) {
         }
         if (arg == "--socket") {
             socketPath = argv[++i];
+            continue;
+        }
+        if (arg == "--max-cache-bytes") {
+            maxCacheBytes = std::stoull(argv[++i]);
             continue;
         }
         fuseArgv.push_back(argv[i]);
@@ -86,6 +93,15 @@ int main(int argc, char* argv[]) {
             downloader.cleanupIncompleteDownloads();
 
             tgdrive::VirtualFsService* servicePtr = nullptr;
+            tgdrive::metadata::SqliteCacheRepository cacheRepo(db);
+            tgdrive::storage::CacheManager cacheManager(
+                cacheRepo,
+                staging,
+                tgdrive::storage::CacheConfig{.maxCacheBytes = maxCacheBytes},
+                [&](std::string_view fileId) {
+                    return servicePtr != nullptr && servicePtr->isFileEvictable(fileId);
+                }
+            );
             tgdrive::storage::UploadManager uploader(
                 storageBackend,
                 [&](const tgdrive::UploadTask& task, const tgdrive::UploadResult& res) {
@@ -124,7 +140,8 @@ int main(int argc, char* argv[]) {
                 nullptr,
                 &staging,
                 &uploader,
-                &downloader
+                &downloader,
+                &cacheManager
             );
             servicePtr = &service;
             StopUploaderGuard stopBeforeServiceDies{uploader};
