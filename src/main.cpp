@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "telegram_drive/application/read_only_fs.hpp"
+#include "telegram_drive/application/recovery_service.hpp"
 #include "telegram_drive/application/virtual_fs_service.hpp"
 #include "telegram_drive/fuse_adapter.hpp"
 #include "telegram_drive/ipc/ipc_storage_backend.hpp"
@@ -15,6 +16,7 @@
 #include "telegram_drive/metadata/directory_repository.hpp"
 #include "telegram_drive/metadata/file_repository.hpp"
 #include "telegram_drive/metadata/inode_manager.hpp"
+#include "telegram_drive/metadata/operation_repository.hpp"
 #include "telegram_drive/metadata/schema.hpp"
 #include "telegram_drive/storage/cache_manager.hpp"
 #include "telegram_drive/storage/download_manager.hpp"
@@ -94,6 +96,7 @@ int main(int argc, char* argv[]) {
 
             tgdrive::VirtualFsService* servicePtr = nullptr;
             tgdrive::metadata::SqliteCacheRepository cacheRepo(db);
+            tgdrive::metadata::SqliteOperationRepository opRepo(db);
             tgdrive::storage::CacheManager cacheManager(
                 cacheRepo,
                 staging,
@@ -115,9 +118,9 @@ int main(int argc, char* argv[]) {
                         );
                     }
                 },
-                [&](const tgdrive::UploadTask& task, tgdrive::StorageError, const std::string&) {
+                [&](const tgdrive::UploadTask& task, tgdrive::StorageError, const std::string& msg) {
                     if (servicePtr != nullptr) {
-                        servicePtr->recordUploadFailed(task.fileId);
+                        servicePtr->recordUploadFailed(task.fileId, msg);
                     }
                 },
                 {},
@@ -141,10 +144,23 @@ int main(int argc, char* argv[]) {
                 &staging,
                 &uploader,
                 &downloader,
-                &cacheManager
+                &cacheManager,
+                &opRepo
             );
             servicePtr = &service;
             StopUploaderGuard stopBeforeServiceDies{uploader};
+
+            tgdrive::RecoveryService recovery(files, opRepo, cacheRepo, staging, uploader);
+            const auto report = recovery.recoverAndCheck();
+            if (report.reEnqueued > 0 || report.reconciledAlreadyUploaded > 0 ||
+                report.prunedStaleCacheEntries > 0 || report.failedMissingLocal > 0 ||
+                report.brokenUploadedRefs > 0) {
+                std::cerr << "Recovery: re-enqueued=" << report.reEnqueued
+                          << " reconciled=" << report.reconciledAlreadyUploaded
+                          << " missing_local=" << report.failedMissingLocal
+                          << " pruned_cache=" << report.prunedStaleCacheEntries
+                          << " broken_refs=" << report.brokenUploadedRefs << "\n";
+            }
 
             tgdrive::FuseAdapter adapter(service, &service, &service);
             const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(true, true);

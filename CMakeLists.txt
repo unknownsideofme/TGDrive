@@ -16,6 +16,7 @@ add_library(tgdrive_core
     core/src/domain/path.cpp
     core/src/application/read_only_fs.cpp
     core/src/application/virtual_fs_service.cpp
+    core/src/application/recovery_service.cpp
 )
 target_include_directories(tgdrive_core PUBLIC core/include)
 
@@ -26,6 +27,7 @@ add_library(tgdrive_metadata
     metadata/src/directory_repository.cpp
     metadata/src/file_repository.cpp
     metadata/src/cache_repository.cpp
+    metadata/src/operation_repository.cpp
 )
 target_include_directories(tgdrive_metadata PUBLIC metadata/include)
 target_link_libraries(tgdrive_metadata PUBLIC tgdrive_core PkgConfig::SQLITE3)
@@ -70,6 +72,7 @@ add_executable(tgdrive_unit_tests
     tests/unit/test_staging_and_upload.cpp
     tests/unit/test_download_manager.cpp
     tests/unit/test_cache_engine.cpp
+    tests/unit/test_recovery_and_ops.cpp
 )
 target_link_libraries(
     tgdrive_unit_tests

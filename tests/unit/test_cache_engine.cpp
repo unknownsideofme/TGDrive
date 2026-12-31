@@ -63,7 +63,7 @@ TEST(CacheSchemaTest, migratesFromV1ToV2PreservingExistingRows) {
     )sql");
 
     tgdrive::metadata::migrateSchema(db, 200);
-    EXPECT_EQ(tgdrive::metadata::currentSchemaVersion(db), 2);
+    EXPECT_EQ(tgdrive::metadata::currentSchemaVersion(db), tgdrive::metadata::kLatestSchemaVersion);
 
     tgdrive::metadata::SqliteDirectoryRepository dirs(db);
     EXPECT_TRUE(dirs.findById("root").has_value());

@@ -10,6 +10,7 @@
 
 #include "telegram_drive/interfaces/i_cache.hpp"
 #include "telegram_drive/interfaces/i_filesystem.hpp"
+#include "telegram_drive/interfaces/i_operations.hpp"
 #include "telegram_drive/interfaces/i_repositories.hpp"
 #include "telegram_drive/interfaces/i_storage_services.hpp"
 
@@ -34,7 +35,8 @@ public:
         IStagingStore* staging = nullptr,
         IUploadScheduler* uploads = nullptr,
         IFileDownloader* downloader = nullptr,
-        ICacheManager* cache = nullptr
+        ICacheManager* cache = nullptr,
+        IOperationRepository* operations = nullptr
     );
 
     [[nodiscard]] Result<NodeAttributes> getAttributes(std::string_view path) const override;
@@ -72,7 +74,10 @@ public:
         std::string_view sha256,
         std::uint64_t sizeBytes
     );
-    void recordUploadFailed(std::string_view fileId);
+    void recordUploadFailed(
+        std::string_view fileId,
+        std::optional<std::string_view> errorMessage = std::nullopt
+    );
     [[nodiscard]] bool isFileDeleted(std::string_view fileId) const;
     [[nodiscard]] bool isFileEvictable(std::string_view fileId) const;
 
@@ -110,6 +115,7 @@ private:
     IUploadScheduler* uploads_;
     IFileDownloader* downloader_;
     ICacheManager* cache_;
+    IOperationRepository* operations_;
     std::unordered_set<std::string> dirtyFiles_;
     mutable std::mutex mutex_;
 };

@@ -53,7 +53,8 @@ VirtualFsService::VirtualFsService(
     IStagingStore* staging,
     IUploadScheduler* uploads,
     IFileDownloader* downloader,
-    ICacheManager* cache
+    ICacheManager* cache,
+    IOperationRepository* operations
 )
     : directories_(directories),
       files_(files),
@@ -64,7 +65,8 @@ VirtualFsService::VirtualFsService(
       staging_(staging),
       uploads_(uploads),
       downloader_(downloader),
-      cache_(cache) {}
+      cache_(cache),
+      operations_(operations) {}
 
 void VirtualFsService::defaultTransaction(const std::function<void()>& fn) {
     fn();
@@ -655,6 +657,18 @@ Status VirtualFsService::flushFile(std::string_view path) {
             kRemoteStatusQueued,
             now
         );
+        if (operations_ != nullptr) {
+            operations_->insert(OperationRecord{
+                .id = nextId_(),
+                .operationType = kOpTypeUpload,
+                .fileId = node.value().id,
+                .status = kOpStatusPending,
+                .retryCount = 0,
+                .errorMessage = std::nullopt,
+                .createdAtEpochSec = now,
+                .updatedAtEpochSec = now,
+            });
+        }
     });
     dirtyFiles_.erase(node.value().id);
     return okStatus();
@@ -676,6 +690,9 @@ void VirtualFsService::recordUploadConfirmed(
         const std::uint64_t now = clock_();
         runInTransaction_([&] {
             files_.markUploaded(fileId, chatId, messageId, sha256, sizeBytes, now);
+            if (operations_ != nullptr) {
+                operations_->markFileOperationsStatus(fileId, kOpStatusCompleted, std::nullopt, now);
+            }
         });
         updated = true;
     }
@@ -685,13 +702,21 @@ void VirtualFsService::recordUploadConfirmed(
     }
 }
 
-void VirtualFsService::recordUploadFailed(std::string_view fileId) {
+void VirtualFsService::recordUploadFailed(
+    std::string_view fileId,
+    std::optional<std::string_view> errorMessage
+) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!files_.findById(fileId).has_value()) {
         return;
     }
     const std::uint64_t now = clock_();
-    runInTransaction_([&] { files_.updateRemoteStatus(fileId, kRemoteStatusFailed, now); });
+    runInTransaction_([&] {
+        files_.updateRemoteStatus(fileId, kRemoteStatusFailed, now);
+        if (operations_ != nullptr) {
+            operations_->markFileOperationsStatus(fileId, kOpStatusFailed, errorMessage, now);
+        }
+    });
 }
 
 bool VirtualFsService::isFileDeleted(std::string_view fileId) const {

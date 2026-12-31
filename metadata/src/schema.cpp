@@ -70,6 +70,24 @@ CREATE INDEX idx_cache_entries_lru
     ON cache_entries(last_accessed ASC);
 )sql";
 
+constexpr const char* kMigrationV3Sql = R"sql(
+CREATE TABLE operations (
+    id TEXT PRIMARY KEY,
+    operation_type TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_operations_status
+    ON operations(status, updated_at ASC);
+CREATE INDEX idx_operations_file
+    ON operations(file_id, updated_at DESC);
+)sql";
+
 void recordVersion(Database& db, int version, std::uint64_t nowEpochSec) {
     auto stmt = db.prepare(
         "INSERT INTO schema_version (version, applied_at) VALUES (?1, ?2);"
@@ -114,6 +132,14 @@ void migrateSchema(Database& db, std::uint64_t nowEpochSec) {
         db.inTransaction([&] {
             db.exec(kMigrationV2Sql);
             recordVersion(db, 2, nowEpochSec);
+        });
+        version = 2;
+    }
+
+    if (version < 3) {
+        db.inTransaction([&] {
+            db.exec(kMigrationV3Sql);
+            recordVersion(db, 3, nowEpochSec);
         });
     }
 }
