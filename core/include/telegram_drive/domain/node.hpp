@@ -82,6 +82,7 @@ struct DirectoryRecord {
     std::string name;
     std::uint64_t createdAtEpochSec;
     std::uint64_t modifiedAtEpochSec;
+    std::uint32_t permissions = 0755U;
 };
 
 struct FileRecord {
@@ -96,6 +97,7 @@ struct FileRecord {
     std::optional<std::string> sha256 = std::nullopt;
     std::optional<std::string> telegramChatId = std::nullopt;
     std::optional<std::string> telegramMessageId = std::nullopt;
+    std::uint32_t permissions = 0644U;
 };
 
 using ByteBuffer = std::vector<std::uint8_t>;

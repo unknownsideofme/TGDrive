@@ -22,6 +22,7 @@ FileRecord readFileRow(const Statement& stmt) {
         .sha256 = nullableText(stmt, 8),
         .telegramChatId = nullableText(stmt, 9),
         .telegramMessageId = nullableText(stmt, 10),
+        .permissions = static_cast<std::uint32_t>(stmt.columnInt64(11)),
     };
 }
 
@@ -32,7 +33,7 @@ SqliteFileRepository::SqliteFileRepository(Database& db) : db_(db) {}
 std::optional<FileRecord> SqliteFileRepository::findById(std::string_view id) const {
     auto stmt = db_.prepare(
         "SELECT id, inode, parent_id, name, size, remote_status, created_at, modified_at, "
-        "sha256, telegram_chat_id, telegram_message_id "
+        "sha256, telegram_chat_id, telegram_message_id, permissions "
         "FROM files WHERE id = ?1 AND deleted_at IS NULL;"
     );
     stmt.bindText(1, id);
@@ -48,7 +49,7 @@ std::optional<FileRecord> SqliteFileRepository::findChild(
 ) const {
     auto stmt = db_.prepare(
         "SELECT id, inode, parent_id, name, size, remote_status, created_at, modified_at, "
-        "sha256, telegram_chat_id, telegram_message_id "
+        "sha256, telegram_chat_id, telegram_message_id, permissions "
         "FROM files WHERE parent_id = ?1 AND name = ?2 AND deleted_at IS NULL;"
     );
     stmt.bindText(1, parentId);
@@ -62,7 +63,7 @@ std::optional<FileRecord> SqliteFileRepository::findChild(
 std::vector<FileRecord> SqliteFileRepository::listChildren(std::string_view parentId) const {
     auto stmt = db_.prepare(
         "SELECT id, inode, parent_id, name, size, remote_status, created_at, modified_at, "
-        "sha256, telegram_chat_id, telegram_message_id "
+        "sha256, telegram_chat_id, telegram_message_id, permissions "
         "FROM files WHERE parent_id = ?1 AND deleted_at IS NULL ORDER BY name ASC;"
     );
     stmt.bindText(1, parentId);
@@ -76,8 +77,8 @@ std::vector<FileRecord> SqliteFileRepository::listChildren(std::string_view pare
 
 void SqliteFileRepository::insert(const FileRecord& record) {
     auto stmt = db_.prepare(
-        "INSERT INTO files (id, inode, parent_id, name, size, remote_status, created_at, modified_at) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);"
+        "INSERT INTO files (id, inode, parent_id, name, size, remote_status, created_at, modified_at, permissions) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9);"
     );
     stmt.bindText(1, record.id);
     stmt.bindInt64(2, static_cast<std::int64_t>(record.inode.value));
@@ -87,6 +88,7 @@ void SqliteFileRepository::insert(const FileRecord& record) {
     stmt.bindText(6, record.remoteStatus);
     stmt.bindInt64(7, static_cast<std::int64_t>(record.createdAtEpochSec));
     stmt.bindInt64(8, static_cast<std::int64_t>(record.modifiedAtEpochSec));
+    stmt.bindInt64(9, static_cast<std::int64_t>(record.permissions & 0777U));
     stmt.execute();
 }
 
@@ -175,6 +177,33 @@ void SqliteFileRepository::updateRemoteStatus(
     stmt.bindText(1, remoteStatus);
     stmt.bindInt64(2, static_cast<std::int64_t>(modifiedAtEpochSec));
     stmt.bindText(3, id);
+    stmt.execute();
+}
+
+void SqliteFileRepository::updatePermissions(
+    std::string_view id,
+    std::uint32_t permissions,
+    std::uint64_t modifiedAtEpochSec
+) {
+    auto stmt = db_.prepare(
+        "UPDATE files SET permissions = ?1, modified_at = ?2 "
+        "WHERE id = ?3 AND deleted_at IS NULL;"
+    );
+    stmt.bindInt64(1, static_cast<std::int64_t>(permissions & 0777U));
+    stmt.bindInt64(2, static_cast<std::int64_t>(modifiedAtEpochSec));
+    stmt.bindText(3, id);
+    stmt.execute();
+}
+
+void SqliteFileRepository::updateModifiedTime(
+    std::string_view id,
+    std::uint64_t modifiedAtEpochSec
+) {
+    auto stmt = db_.prepare(
+        "UPDATE files SET modified_at = ?1 WHERE id = ?2 AND deleted_at IS NULL;"
+    );
+    stmt.bindInt64(1, static_cast<std::int64_t>(modifiedAtEpochSec));
+    stmt.bindText(2, id);
     stmt.execute();
 }
 

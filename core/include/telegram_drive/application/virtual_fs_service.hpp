@@ -56,6 +56,8 @@ public:
     ) override;
     [[nodiscard]] Status removeFile(std::string_view path) override;
     [[nodiscard]] Status removeDirectory(std::string_view path) override;
+    [[nodiscard]] Status setPermissions(std::string_view path, std::uint32_t permissions) override;
+    [[nodiscard]] Status setModifiedTime(std::string_view path, std::uint64_t modifiedAtEpochSec) override;
 
     [[nodiscard]] Result<std::size_t> writeFile(
         std::string_view path,

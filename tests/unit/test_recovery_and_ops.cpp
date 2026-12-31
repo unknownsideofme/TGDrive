@@ -72,7 +72,7 @@ TEST(OperationsSchemaTest, migratesFromV2ToV3AndPersistsOperations) {
     )sql");
 
     tgdrive::metadata::migrateSchema(db, 200);
-    EXPECT_EQ(tgdrive::metadata::currentSchemaVersion(db), 3);
+    EXPECT_EQ(tgdrive::metadata::currentSchemaVersion(db), tgdrive::metadata::kLatestSchemaVersion);
 
     tgdrive::metadata::SqliteOperationRepository ops(db);
     ops.insert(tgdrive::OperationRecord{

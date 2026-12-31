@@ -26,6 +26,8 @@ public:
         std::uint64_t modifiedAtEpochSec
     ) override;
     void softDelete(std::string_view id, std::uint64_t deletedAtEpochSec) override;
+    void updatePermissions(std::string_view id, std::uint32_t permissions, std::uint64_t modifiedAtEpochSec) override;
+    void updateModifiedTime(std::string_view id, std::uint64_t modifiedAtEpochSec) override;
 
 private:
     Database& db_;

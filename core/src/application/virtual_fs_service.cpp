@@ -13,8 +13,6 @@ namespace tgdrive {
 namespace {
 
 constexpr const char* kRootId = "root";
-constexpr std::uint32_t kDirPermissions = 0755U;
-constexpr std::uint32_t kFilePermissions = 0644U;
 
 // shortcut: keep macOS AppleDouble sidecars local and out of cloud upload/cache budget until xattrs land in Milestone 8.
 bool isAppleDouble(std::string_view filename) noexcept {
@@ -26,7 +24,7 @@ NodeAttributes toAttributes(const DirectoryRecord& dir) {
         .inode = dir.inode,
         .type = NodeType::Directory,
         .sizeBytes = 0,
-        .permissions = kDirPermissions,
+        .permissions = dir.permissions & 0777U,
         .modifiedAtEpochSec = dir.modifiedAtEpochSec,
     };
 }
@@ -36,7 +34,7 @@ NodeAttributes toAttributes(const FileRecord& file) {
         .inode = file.inode,
         .type = NodeType::File,
         .sizeBytes = file.sizeBytes,
-        .permissions = kFilePermissions,
+        .permissions = file.permissions & 0777U,
         .modifiedAtEpochSec = file.modifiedAtEpochSec,
     };
 }
@@ -504,6 +502,44 @@ Status VirtualFsService::removeDirectory(std::string_view path) {
 
     const std::uint64_t now = clock_();
     runInTransaction_([&] { directories_.softDelete(node.value().id, now); });
+    return okStatus();
+}
+
+Status VirtualFsService::setPermissions(std::string_view path, std::uint32_t permissions) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) return Status::fail(normalized.error());
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) return Status::fail(node.error());
+
+    const std::uint32_t safeMode = permissions & 0777U;
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        if (node.value().type == NodeType::Directory) {
+            directories_.updatePermissions(node.value().id, safeMode, now);
+        } else {
+            files_.updatePermissions(node.value().id, safeMode, now);
+        }
+    });
+    return okStatus();
+}
+
+Status VirtualFsService::setModifiedTime(std::string_view path, std::uint64_t modifiedAtEpochSec) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) return Status::fail(normalized.error());
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) return Status::fail(node.error());
+
+    runInTransaction_([&] {
+        if (node.value().type == NodeType::Directory) {
+            directories_.updateModifiedTime(node.value().id, modifiedAtEpochSec);
+        } else {
+            files_.updateModifiedTime(node.value().id, modifiedAtEpochSec);
+        }
+    });
     return okStatus();
 }
 

@@ -169,6 +169,8 @@ TEST(VirtualFsServiceTest, renameTerminatesSafelyWhenDirectoryGraphHasCycle) {
         void insert(const tgdrive::DirectoryRecord&) override {}
         void move(std::string_view, std::string_view, std::string_view, std::uint64_t) override {}
         void softDelete(std::string_view, std::uint64_t) override {}
+        void updatePermissions(std::string_view, std::uint32_t, std::uint64_t) override {}
+        void updateModifiedTime(std::string_view, std::uint64_t) override {}
     };
 
     CyclicDirRepo dirs;

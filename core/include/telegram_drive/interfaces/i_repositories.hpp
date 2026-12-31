@@ -37,6 +37,8 @@ public:
         std::uint64_t modifiedAtEpochSec
     ) = 0;
     virtual void softDelete(std::string_view id, std::uint64_t deletedAtEpochSec) = 0;
+    virtual void updatePermissions(std::string_view id, std::uint32_t permissions, std::uint64_t modifiedAtEpochSec) = 0;
+    virtual void updateModifiedTime(std::string_view id, std::uint64_t modifiedAtEpochSec) = 0;
 };
 
 class IFileRepository {
@@ -83,6 +85,8 @@ public:
         std::string_view remoteStatus,
         std::uint64_t modifiedAtEpochSec
     ) = 0;
+    virtual void updatePermissions(std::string_view id, std::uint32_t permissions, std::uint64_t modifiedAtEpochSec) = 0;
+    virtual void updateModifiedTime(std::string_view id, std::uint64_t modifiedAtEpochSec) = 0;
 };
 
 }  // namespace tgdrive

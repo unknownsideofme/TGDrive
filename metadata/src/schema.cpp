@@ -88,6 +88,11 @@ CREATE INDEX idx_operations_file
     ON operations(file_id, updated_at DESC);
 )sql";
 
+constexpr const char* kMigrationV4Sql = R"sql(
+ALTER TABLE directories ADD COLUMN permissions INTEGER NOT NULL DEFAULT 493;
+ALTER TABLE files ADD COLUMN permissions INTEGER NOT NULL DEFAULT 420;
+)sql";
+
 void recordVersion(Database& db, int version, std::uint64_t nowEpochSec) {
     auto stmt = db.prepare(
         "INSERT INTO schema_version (version, applied_at) VALUES (?1, ?2);"
@@ -140,6 +145,14 @@ void migrateSchema(Database& db, std::uint64_t nowEpochSec) {
         db.inTransaction([&] {
             db.exec(kMigrationV3Sql);
             recordVersion(db, 3, nowEpochSec);
+        });
+        version = 3;
+    }
+
+    if (version < 4) {
+        db.inTransaction([&] {
+            db.exec(kMigrationV4Sql);
+            recordVersion(db, 4, nowEpochSec);
         });
     }
 }

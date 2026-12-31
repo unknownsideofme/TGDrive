@@ -12,6 +12,7 @@ DirectoryRecord readDirectoryRow(const Statement& stmt) {
         .name = stmt.columnText(3),
         .createdAtEpochSec = static_cast<std::uint64_t>(stmt.columnInt64(4)),
         .modifiedAtEpochSec = static_cast<std::uint64_t>(stmt.columnInt64(5)),
+        .permissions = static_cast<std::uint32_t>(stmt.columnInt64(6)),
     };
 }
 
@@ -21,7 +22,7 @@ SqliteDirectoryRepository::SqliteDirectoryRepository(Database& db) : db_(db) {}
 
 std::optional<DirectoryRecord> SqliteDirectoryRepository::findById(std::string_view id) const {
     auto stmt = db_.prepare(
-        "SELECT id, inode, parent_id, name, created_at, modified_at "
+        "SELECT id, inode, parent_id, name, created_at, modified_at, permissions "
         "FROM directories WHERE id = ?1 AND deleted_at IS NULL;"
     );
     stmt.bindText(1, id);
@@ -36,7 +37,7 @@ std::optional<DirectoryRecord> SqliteDirectoryRepository::findChild(
     std::string_view name
 ) const {
     auto stmt = db_.prepare(
-        "SELECT id, inode, parent_id, name, created_at, modified_at "
+        "SELECT id, inode, parent_id, name, created_at, modified_at, permissions "
         "FROM directories WHERE parent_id = ?1 AND name = ?2 AND deleted_at IS NULL;"
     );
     stmt.bindText(1, parentId);
@@ -51,7 +52,7 @@ std::vector<DirectoryRecord> SqliteDirectoryRepository::listChildren(
     std::string_view parentId
 ) const {
     auto stmt = db_.prepare(
-        "SELECT id, inode, parent_id, name, created_at, modified_at "
+        "SELECT id, inode, parent_id, name, created_at, modified_at, permissions "
         "FROM directories WHERE parent_id = ?1 AND deleted_at IS NULL ORDER BY name ASC;"
     );
     stmt.bindText(1, parentId);
@@ -65,8 +66,8 @@ std::vector<DirectoryRecord> SqliteDirectoryRepository::listChildren(
 
 void SqliteDirectoryRepository::insert(const DirectoryRecord& record) {
     auto stmt = db_.prepare(
-        "INSERT INTO directories (id, inode, parent_id, name, created_at, modified_at) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6);"
+        "INSERT INTO directories (id, inode, parent_id, name, created_at, modified_at, permissions) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);"
     );
     stmt.bindText(1, record.id);
     stmt.bindInt64(2, static_cast<std::int64_t>(record.inode.value));
@@ -78,6 +79,7 @@ void SqliteDirectoryRepository::insert(const DirectoryRecord& record) {
     stmt.bindText(4, record.name);
     stmt.bindInt64(5, static_cast<std::int64_t>(record.createdAtEpochSec));
     stmt.bindInt64(6, static_cast<std::int64_t>(record.modifiedAtEpochSec));
+    stmt.bindInt64(7, static_cast<std::int64_t>(record.permissions & 0777U));
     stmt.execute();
 }
 
@@ -104,6 +106,33 @@ void SqliteDirectoryRepository::softDelete(std::string_view id, std::uint64_t de
         "WHERE id = ?2 AND deleted_at IS NULL;"
     );
     stmt.bindInt64(1, static_cast<std::int64_t>(deletedAtEpochSec));
+    stmt.bindText(2, id);
+    stmt.execute();
+}
+
+void SqliteDirectoryRepository::updatePermissions(
+    std::string_view id,
+    std::uint32_t permissions,
+    std::uint64_t modifiedAtEpochSec
+) {
+    auto stmt = db_.prepare(
+        "UPDATE directories SET permissions = ?1, modified_at = ?2 "
+        "WHERE id = ?3 AND deleted_at IS NULL;"
+    );
+    stmt.bindInt64(1, static_cast<std::int64_t>(permissions & 0777U));
+    stmt.bindInt64(2, static_cast<std::int64_t>(modifiedAtEpochSec));
+    stmt.bindText(3, id);
+    stmt.execute();
+}
+
+void SqliteDirectoryRepository::updateModifiedTime(
+    std::string_view id,
+    std::uint64_t modifiedAtEpochSec
+) {
+    auto stmt = db_.prepare(
+        "UPDATE directories SET modified_at = ?1 WHERE id = ?2 AND deleted_at IS NULL;"
+    );
+    stmt.bindInt64(1, static_cast<std::int64_t>(modifiedAtEpochSec));
     stmt.bindText(2, id);
     stmt.execute();
 }

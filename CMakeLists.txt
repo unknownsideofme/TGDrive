@@ -73,6 +73,7 @@ add_executable(tgdrive_unit_tests
     tests/unit/test_download_manager.cpp
     tests/unit/test_cache_engine.cpp
     tests/unit/test_recovery_and_ops.cpp
+    tests/unit/test_edge_cases.cpp
 )
 target_link_libraries(
     tgdrive_unit_tests

@@ -57,6 +57,11 @@ public:
     [[nodiscard]] int flush(const char* path, struct fuse_file_info* fi);
     [[nodiscard]] int release(const char* path, struct fuse_file_info* fi);
     [[nodiscard]] int statfs(const char* path, struct statvfs* st) const;
+    [[nodiscard]] int access(const char* path, int mask) const;
+    [[nodiscard]] int getxattr(const char* path, const char* name, char* value, size_t size) const;
+    [[nodiscard]] int listxattr(const char* path, char* list, size_t size) const;
+    [[nodiscard]] int setxattr(const char* path, const char* name, const char* value, size_t size, int flags) const;
+    [[nodiscard]] int removexattr(const char* path, const char* name) const;
 
     [[nodiscard]] int mkdir(const char* path, mode_t mode);
     [[nodiscard]] int create(const char* path, mode_t mode, struct fuse_file_info* fi);

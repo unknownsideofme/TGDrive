@@ -41,6 +41,8 @@ public:
     ) = 0;
     [[nodiscard]] virtual Status removeFile(std::string_view path) = 0;
     [[nodiscard]] virtual Status removeDirectory(std::string_view path) = 0;
+    [[nodiscard]] virtual Status setPermissions(std::string_view path, std::uint32_t permissions) = 0;
+    [[nodiscard]] virtual Status setModifiedTime(std::string_view path, std::uint64_t modifiedAtEpochSec) = 0;
 };
 
 class IWritableFileContent {

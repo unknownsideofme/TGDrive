@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace tgdrive {
@@ -74,6 +75,31 @@ int cbFlush(const char* path, struct fuse_file_info* fi) {
 int cbRelease(const char* path, struct fuse_file_info* fi) {
     auto* adapter = activeAdapter();
     return adapter != nullptr ? adapter->release(path, fi) : -EIO;
+}
+
+int cbAccess(const char* path, int mask) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->access(path, mask) : -EIO;
+}
+
+int cbGetxattr(const char* path, const char* name, char* value, size_t size) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->getxattr(path, name, value, size) : -EIO;
+}
+
+int cbListxattr(const char* path, char* list, size_t size) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->listxattr(path, list, size) : -EIO;
+}
+
+int cbSetxattr(const char* path, const char* name, const char* value, size_t size, int flags) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->setxattr(path, name, value, size, flags) : -EIO;
+}
+
+int cbRemovexattr(const char* path, const char* name) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->removexattr(path, name) : -EIO;
 }
 
 int cbStatfs(const char* path, struct statvfs* st) {
@@ -335,15 +361,48 @@ int FuseAdapter::rmdir(const char* path) {
     return status.hasValue() ? 0 : toErrno(status.error());
 }
 
-// shortcut: FSKit issues SETATTR (chmod/chown/utimens) after mkdir/create; persist modes/times in Milestone 8.
-int FuseAdapter::chmod(const char* path, mode_t /*mode*/, struct fuse_file_info* /*fi*/) {
-    if (mutableFs_ == nullptr) return -EROFS;
+int FuseAdapter::access(const char* path, int /*mask*/) const {
     if (path == nullptr) return -EINVAL;
-
     const auto attrs = readFs_.getAttributes(path);
     return attrs.hasValue() ? 0 : toErrno(attrs.error());
 }
 
+int FuseAdapter::getxattr(const char* path, const char* /*name*/, char* /*value*/, size_t /*size*/) const {
+    if (path == nullptr) return -EINVAL;
+    const auto attrs = readFs_.getAttributes(path);
+    if (!attrs.hasValue()) return toErrno(attrs.error());
+    return -ENOATTR;
+}
+
+int FuseAdapter::listxattr(const char* path, char* /*list*/, size_t /*size*/) const {
+    if (path == nullptr) return -EINVAL;
+    const auto attrs = readFs_.getAttributes(path);
+    return attrs.hasValue() ? 0 : toErrno(attrs.error());
+}
+
+int FuseAdapter::setxattr(const char* path, const char* /*name*/, const char* /*value*/, size_t /*size*/, int /*flags*/) const {
+    if (path == nullptr) return -EINVAL;
+    const auto attrs = readFs_.getAttributes(path);
+    if (!attrs.hasValue()) return toErrno(attrs.error());
+    return -ENOTSUP;
+}
+
+int FuseAdapter::removexattr(const char* path, const char* /*name*/) const {
+    if (path == nullptr) return -EINVAL;
+    const auto attrs = readFs_.getAttributes(path);
+    if (!attrs.hasValue()) return toErrno(attrs.error());
+    return -ENOATTR;
+}
+
+int FuseAdapter::chmod(const char* path, mode_t mode, struct fuse_file_info* /*fi*/) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (path == nullptr) return -EINVAL;
+
+    const auto status = mutableFs_->setPermissions(path, static_cast<std::uint32_t>(mode) & 0777U);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+// shortcut: single-user local mount reports current uid/gid; chown only checks node existence.
 int FuseAdapter::chown(
     const char* path,
     uid_t /*uid*/,
@@ -359,14 +418,21 @@ int FuseAdapter::chown(
 
 int FuseAdapter::utimens(
     const char* path,
-    const struct timespec /*tv*/[2],
+    const struct timespec tv[2],
     struct fuse_file_info* /*fi*/
 ) {
     if (mutableFs_ == nullptr) return -EROFS;
     if (path == nullptr) return -EINVAL;
 
-    const auto attrs = readFs_.getAttributes(path);
-    return attrs.hasValue() ? 0 : toErrno(attrs.error());
+    if (tv == nullptr || tv[1].tv_nsec == UTIME_OMIT) {
+        const auto attrs = readFs_.getAttributes(path);
+        return attrs.hasValue() ? 0 : toErrno(attrs.error());
+    }
+    const auto mtime = (tv[1].tv_nsec == UTIME_NOW)
+        ? static_cast<std::uint64_t>(::time(nullptr))
+        : static_cast<std::uint64_t>(std::max<time_t>(0, tv[1].tv_sec));
+    const auto status = mutableFs_->setModifiedTime(path, mtime);
+    return status.hasValue() ? 0 : toErrno(status.error());
 }
 
 fuse_operations FuseAdapter::makeOperations(
@@ -380,6 +446,11 @@ fuse_operations FuseAdapter::makeOperations(
     ops.open = cbOpen;
     ops.read = cbRead;
     ops.statfs = cbStatfs;
+    ops.access = cbAccess;
+    ops.getxattr = cbGetxattr;
+    ops.listxattr = cbListxattr;
+    ops.setxattr = cbSetxattr;
+    ops.removexattr = cbRemovexattr;
 
     if (enableMetadataMutations) {
         ops.mkdir = cbMkdir;
