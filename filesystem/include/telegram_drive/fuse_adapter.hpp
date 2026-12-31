@@ -1,0 +1,53 @@
+#pragma once
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wgnu-anonymous-struct"
+#pragma clang diagnostic ignored "-Wnested-anon-types"
+#endif
+#include <fuse3/fuse.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+
+#include <sys/stat.h>
+
+#include <cstddef>
+
+#include "telegram_drive/interfaces/i_filesystem.hpp"
+
+namespace tgdrive {
+
+class FuseAdapter {
+public:
+    explicit FuseAdapter(const IReadOnlyFilesystem& filesystem);
+
+    [[nodiscard]] static int toErrno(FsError error) noexcept;
+    static void fillStat(const NodeAttributes& attrs, struct stat& st) noexcept;
+
+    [[nodiscard]] int getattr(const char* path, struct stat* st, struct fuse_file_info* fi) const;
+    [[nodiscard]] int readdir(
+        const char* path,
+        void* buf,
+        fuse_fill_dir_t filler,
+        off_t offset,
+        struct fuse_file_info* fi,
+        enum fuse_readdir_flags flags
+    ) const;
+    [[nodiscard]] int open(const char* path, struct fuse_file_info* fi) const;
+    [[nodiscard]] int read(
+        const char* path,
+        char* buf,
+        size_t size,
+        off_t offset,
+        struct fuse_file_info* fi
+    ) const;
+    [[nodiscard]] int statfs(const char* path, struct statvfs* st) const;
+
+    [[nodiscard]] static fuse_operations makeOperations() noexcept;
+
+private:
+    const IReadOnlyFilesystem& filesystem_;
+};
+
+}  // namespace tgdrive

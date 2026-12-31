@@ -1,0 +1,6 @@
+build/
+.venv/
+.env
+*.session
+*.session-journal
+.DS_Store
