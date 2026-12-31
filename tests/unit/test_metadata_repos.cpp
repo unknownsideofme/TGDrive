@@ -155,4 +155,74 @@ TEST(RepositoriesTest, transactionRollsBackOnException) {
     EXPECT_FALSE(dirs.findChild(tgdrive::metadata::kRootDirectoryId, "WillRollback").has_value());
 }
 
+
+TEST(MetadataSchemaTest, migratesFromV4ToV5AndPersistsSymlinksAcrossReopen) {
+    TempDb temp;
+    {
+        tgdrive::metadata::Database db(temp.path());
+        db.exec(R"sql(
+CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+CREATE TABLE inode_sequence (id INTEGER PRIMARY KEY CHECK (id = 1), next_inode INTEGER NOT NULL);
+INSERT INTO inode_sequence (id, next_inode) VALUES (1, 3);
+CREATE TABLE directories (
+    id TEXT PRIMARY KEY, inode INTEGER UNIQUE NOT NULL, parent_id TEXT REFERENCES directories(id),
+    name TEXT NOT NULL, created_at INTEGER NOT NULL, modified_at INTEGER NOT NULL, deleted_at INTEGER,
+    permissions INTEGER NOT NULL DEFAULT 493
+);
+INSERT INTO directories (id, inode, parent_id, name, created_at, modified_at) VALUES ('root', 1, NULL, '/', 100, 100);
+CREATE TABLE files (
+    id TEXT PRIMARY KEY, inode INTEGER UNIQUE NOT NULL, parent_id TEXT NOT NULL REFERENCES directories(id),
+    name TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, mime_type TEXT, sha256 TEXT,
+    telegram_chat_id TEXT, telegram_message_id TEXT, remote_status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+    created_at INTEGER NOT NULL, modified_at INTEGER NOT NULL, deleted_at INTEGER,
+    permissions INTEGER NOT NULL DEFAULT 420
+);
+INSERT INTO files (id, inode, parent_id, name, size, remote_status, created_at, modified_at)
+VALUES ('f_old', 2, 'root', 'keep.txt', 7, 'LOCAL_ONLY', 100, 100);
+CREATE TABLE cache_entries (
+    file_id TEXT PRIMARY KEY, local_path TEXT NOT NULL, size INTEGER NOT NULL,
+    last_accessed INTEGER NOT NULL, checksum TEXT, cache_status TEXT NOT NULL
+);
+CREATE TABLE operations (
+    id TEXT PRIMARY KEY, operation_type TEXT NOT NULL, file_id TEXT NOT NULL,
+    status TEXT NOT NULL, retry_count INTEGER NOT NULL DEFAULT 0, error_message TEXT,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+INSERT INTO schema_version (version, applied_at) VALUES (4, 100);
+)sql");
+
+        tgdrive::metadata::migrateSchema(db, 200);
+        EXPECT_EQ(tgdrive::metadata::currentSchemaVersion(db), tgdrive::metadata::kLatestSchemaVersion);
+
+        tgdrive::metadata::SqliteFileRepository files(db);
+        tgdrive::metadata::SqliteInodeManager inodes(db);
+        const auto kept = files.findById("f_old");
+        ASSERT_TRUE(kept.has_value());
+        EXPECT_EQ(kept->name, "keep.txt");
+        EXPECT_FALSE(kept->symlinkTarget.has_value());
+
+        files.insert(tgdrive::FileRecord{
+            .id = "lnk1",
+            .inode = inodes.allocate(),
+            .parentId = "root",
+            .name = "tool",
+            .sizeBytes = 10,
+            .remoteStatus = tgdrive::kRemoteStatusLocalSymlink,
+            .createdAtEpochSec = 200,
+            .modifiedAtEpochSec = 200,
+            .permissions = 0777U,
+            .symlinkTarget = "../bin/run",
+        });
+    }
+
+    tgdrive::metadata::Database reopened(temp.path());
+    tgdrive::metadata::migrateSchema(reopened, 201);
+    tgdrive::metadata::SqliteFileRepository files(reopened);
+    const auto lnk = files.findChild("root", "tool");
+    ASSERT_TRUE(lnk.has_value());
+    ASSERT_TRUE(lnk->symlinkTarget.has_value());
+    EXPECT_EQ(*lnk->symlinkTarget, "../bin/run");
+    EXPECT_EQ(lnk->remoteStatus, tgdrive::kRemoteStatusLocalSymlink);
+}
+
 }  // namespace

@@ -215,4 +215,56 @@ TEST(FuseAdapterTest, mutableCallbacksForwardToMetadataFilesystem) {
     ASSERT_EQ(adapter.rmdir("/Docs"), 0);
 }
 
+
+TEST(FuseAdapterTest, symlinkReadlinkFsyncAndReadOnlyEdgeCases) {
+    tgdrive::ReadOnlyFs roFs;
+    roFs.addFile("/a.txt", "abc");
+    roFs.addDirectory("/dir");
+    tgdrive::FuseAdapter roAdapter(roFs);
+
+    struct statvfs roVfs {};
+    ASSERT_EQ(roAdapter.statfs("/", &roVfs), 0);
+    EXPECT_NE(roVfs.f_flag & ST_RDONLY, 0UL);
+    EXPECT_EQ(roVfs.f_blocks, 0U);
+    EXPECT_EQ(roAdapter.symlink("/a.txt", "/lnk"), -EROFS);
+    EXPECT_EQ(roAdapter.fsync("/a.txt", 0, nullptr), 0);
+
+    tgdrive::metadata::Database db(":memory:");
+    tgdrive::metadata::migrateSchema(db, 100);
+    tgdrive::metadata::SqliteDirectoryRepository dirs(db);
+    tgdrive::metadata::SqliteFileRepository files(db);
+    tgdrive::metadata::SqliteInodeManager inodes(db);
+    tgdrive::VirtualFsService service(
+        dirs, files, inodes, [&](const std::function<void()>& fn) { db.inTransaction(fn); }
+    );
+    tgdrive::FuseAdapter rwAdapter(service, &service, &service, "/no/such/staging/dir");
+
+    struct statvfs fallbackVfs {};
+    ASSERT_EQ(rwAdapter.statfs("/", &fallbackVfs), 0);
+    EXPECT_GT(fallbackVfs.f_blocks, 0U);
+    EXPECT_EQ(fallbackVfs.f_bavail, fallbackVfs.f_blocks);
+
+    ASSERT_EQ(rwAdapter.mkdir("/Docs", 0755), 0);
+    EXPECT_EQ(rwAdapter.symlink("target", "/Missing/lnk"), -ENOENT);
+    EXPECT_EQ(rwAdapter.symlink(std::string(4097, 'x').c_str(), "/Docs/huge"), -EINVAL);
+    EXPECT_FALSE(service.createSymlink(std::string_view("a\0b", 3), "/Docs/nul").hasValue());
+    ASSERT_EQ(rwAdapter.symlink("../bin/tool", "/Docs/lnk"), 0);
+    EXPECT_EQ(rwAdapter.symlink("other", "/Docs/lnk"), -EEXIST);
+
+    char emptyBuf[1] = {};
+    EXPECT_EQ(rwAdapter.readlink("/Docs/lnk", emptyBuf, 0), -EINVAL);
+    EXPECT_EQ(rwAdapter.readlink("/Docs/missing", emptyBuf, 1), -ENOENT);
+    EXPECT_EQ(rwAdapter.readlink("/Docs", emptyBuf, sizeof(emptyBuf)), -EINVAL);
+
+    char tiny[6] = {};
+    ASSERT_EQ(rwAdapter.readlink("/Docs/lnk", tiny, sizeof(tiny)), 0);
+    EXPECT_STREQ(tiny, "../bi");
+
+    EXPECT_EQ(service.readFile("/Docs/lnk", 0, 10).error(), tgdrive::FsError::InvalidPath);
+    EXPECT_EQ(rwAdapter.chmod("/Docs/lnk", 0600, nullptr), 0);
+    EXPECT_EQ(service.getAttributes("/Docs/lnk").value().permissions, 0777U);
+    EXPECT_EQ(rwAdapter.flush("/Docs/lnk", nullptr), 0);
+    EXPECT_EQ(rwAdapter.fsync("/Docs/lnk", 1, nullptr), 0);
+}
+
 }  // namespace

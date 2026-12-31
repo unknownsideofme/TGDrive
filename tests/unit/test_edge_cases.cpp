@@ -2,7 +2,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <arpa/inet.h>
 #include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
 #include <filesystem>
 #include <string>
 #include <sys/stat.h>
@@ -267,6 +271,95 @@ TEST(RecoveryEdgeTest, deduplicatesDuplicateOpsAndCountsBrokenUploadedRefs) {
     EXPECT_EQ(scheduler.count, 1);
     EXPECT_EQ(report.brokenUploadedRefs, 1U);
     EXPECT_EQ(ops.listIncomplete().size(), 1U);
+}
+
+
+TEST(UnixSocketClientLoopbackTest, roundtripsPartialReadsAndRejectsBadResponses) {
+    const std::string sockPath = "/tmp/tgd-ipc-" + std::to_string(getpid()) + ".sock";
+    ::unlink(sockPath.c_str());
+
+    auto runServer = [&](auto handler) {
+        const int srv = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        EXPECT_GE(srv, 0);
+        struct sockaddr_un addr {};
+        addr.sun_family = AF_UNIX;
+        std::memcpy(addr.sun_path, sockPath.c_str(), sockPath.size() + 1);
+        EXPECT_EQ(::bind(srv, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)), 0);
+        EXPECT_EQ(::listen(srv, 1), 0);
+        std::thread t([srv, handler = std::move(handler)] {
+            const int cli = ::accept(srv, nullptr, nullptr);
+            if (cli >= 0) {
+                std::uint32_t reqNetLen = 0;
+                if (::recv(cli, &reqNetLen, sizeof(reqNetLen), MSG_WAITALL) == 4) {
+                    const std::uint32_t reqLen = ntohl(reqNetLen);
+                    std::string req(reqLen, '\0');
+                    (void)::recv(cli, req.data(), reqLen, MSG_WAITALL);
+                }
+                handler(cli);
+                ::close(cli);
+            }
+            ::close(srv);
+        });
+        return t;
+    };
+
+    tgdrive::ipc::UnixSocketClient client(sockPath, std::chrono::milliseconds(500));
+
+    // Case 1: valid response sent in split chunks
+    {
+        auto t = runServer([](int cli) {
+            const std::string body = R"({"ok":true})";
+            const std::uint32_t netLen = htonl(static_cast<std::uint32_t>(body.size()));
+            (void)::send(cli, &netLen, 2, 0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            (void)::send(cli, reinterpret_cast<const char*>(&netLen) + 2, 2, 0);
+            (void)::send(cli, body.data(), 4, 0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            (void)::send(cli, body.data() + 4, body.size() - 4, 0);
+        });
+        const auto res = client.sendRequest(R"({"ping":1})");
+        t.join();
+        ASSERT_TRUE(res.hasValue());
+        EXPECT_EQ(res.value(), R"({"ok":true})");
+        ::unlink(sockPath.c_str());
+    }
+
+    // Case 2: zero-length response header
+    {
+        auto t = runServer([](int cli) {
+            const std::uint32_t zero = 0;
+            (void)::send(cli, &zero, sizeof(zero), 0);
+        });
+        const auto res = client.sendRequest("{}");
+        t.join();
+        EXPECT_EQ(res.error(), tgdrive::StorageError::IpcError);
+        ::unlink(sockPath.c_str());
+    }
+
+    // Case 3: oversized response header
+    {
+        auto t = runServer([](int cli) {
+            const std::uint32_t huge = htonl(static_cast<std::uint32_t>(tgdrive::ipc::kMaxFrameBytes + 1));
+            (void)::send(cli, &huge, sizeof(huge), 0);
+        });
+        const auto res = client.sendRequest("{}");
+        t.join();
+        EXPECT_EQ(res.error(), tgdrive::StorageError::IpcError);
+        ::unlink(sockPath.c_str());
+    }
+
+    // Case 4: truncated payload (EOF before declared length)
+    {
+        auto t = runServer([](int cli) {
+            const std::uint32_t len = htonl(20);
+            (void)::send(cli, &len, sizeof(len), 0);
+            (void)::send(cli, "short", 5, 0);
+        });
+        const auto res = client.sendRequest("{}");
+        t.join();
+        EXPECT_EQ(res.error(), tgdrive::StorageError::IpcError);
+        ::unlink(sockPath.c_str());
+    }
 }
 
 }  // namespace
