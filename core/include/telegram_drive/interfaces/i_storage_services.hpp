@@ -18,6 +18,14 @@ struct UploadTask {
     std::string sha256;
 };
 
+struct DownloadTask {
+    std::string fileId;
+    std::string chatId;
+    std::string messageId;
+    std::uint64_t expectedSizeBytes = 0;
+    std::optional<std::string> expectedSha256 = std::nullopt;
+};
+
 class IStagingStore {
 public:
     virtual ~IStagingStore() = default;
@@ -45,6 +53,11 @@ public:
 
     [[nodiscard]] virtual Result<std::uint64_t> fileSize(std::string_view fileId) const = 0;
     [[nodiscard]] virtual Result<std::string> computeSha256(std::string_view fileId) const = 0;
+    [[nodiscard]] virtual Status installFile(
+        std::string_view fileId,
+        const std::string& sourceTempPath,
+        bool overwriteExisting = false
+    ) = 0;
     virtual void remove(std::string_view fileId) = 0;
 };
 
@@ -53,6 +66,13 @@ public:
     virtual ~IUploadScheduler() = default;
 
     [[nodiscard]] virtual bool enqueue(UploadTask task) = 0;
+};
+
+class IFileDownloader {
+public:
+    virtual ~IFileDownloader() = default;
+
+    [[nodiscard]] virtual Status ensureAvailable(const DownloadTask& task) = 0;
 };
 
 }  // namespace tgdrive

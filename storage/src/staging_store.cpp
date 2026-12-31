@@ -184,6 +184,57 @@ Result<std::string> LocalStagingStore::computeSha256(std::string_view fileId) co
     return computeFileSha256(resolvePath(fileId).string());
 }
 
+
+Status LocalStagingStore::installFile(
+    std::string_view fileId,
+    const std::string& sourceTempPath,
+    bool overwriteExisting
+) {
+    if (!isValidFileId(fileId) || sourceTempPath.empty()) {
+        return Status::fail(FsError::InvalidPath);
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::filesystem::path dest = resolvePath(fileId);
+    if (!overwriteExisting) {
+        std::error_code ec;
+        if (std::filesystem::exists(dest, ec)) {
+            return okStatus();
+        }
+    }
+
+    struct stat srcSt {};
+    if (::lstat(sourceTempPath.c_str(), &srcSt) != 0 || !S_ISREG(srcSt.st_mode)) {
+        return Status::fail(FsError::InvalidPath);
+    }
+    ::chmod(sourceTempPath.c_str(), 0600);
+
+    std::error_code ec;
+    std::filesystem::rename(sourceTempPath, dest, ec);
+    if (ec) {
+        return Status::fail(FsError::IoError);
+    }
+    return okStatus();
+}
+
+std::size_t LocalStagingStore::cleanupStaleTempFiles() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::size_t removed = 0;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(stagingDir_, ec)) {
+        return 0;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(stagingDir_, ec)) {
+        if (entry.path().filename().string().rfind(".tgdrive-", 0) == 0) {
+            std::error_code rmEc;
+            if (std::filesystem::remove(entry.path(), rmEc) && !rmEc) {
+                ++removed;
+            }
+        }
+    }
+    return removed;
+}
+
 void LocalStagingStore::remove(std::string_view fileId) {
     if (!isValidFileId(fileId)) return;
     std::lock_guard<std::mutex> lock(mutex_);

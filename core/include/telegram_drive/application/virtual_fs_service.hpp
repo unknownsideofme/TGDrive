@@ -31,7 +31,8 @@ public:
         ClockFn clock = defaultClock,
         IdGeneratorFn nextId = defaultIdGenerator,
         IStagingStore* staging = nullptr,
-        IUploadScheduler* uploads = nullptr
+        IUploadScheduler* uploads = nullptr,
+        IFileDownloader* downloader = nullptr
     );
 
     [[nodiscard]] Result<NodeAttributes> getAttributes(std::string_view path) const override;
@@ -83,6 +84,10 @@ private:
         std::string parentId;
         std::string name;
         NodeAttributes attributes;
+        std::string remoteStatus;
+        std::optional<std::string> sha256;
+        std::optional<std::string> telegramChatId;
+        std::optional<std::string> telegramMessageId;
     };
 
     [[nodiscard]] Result<std::string> resolveDirectoryId(std::string_view normalizedPath) const;
@@ -100,6 +105,7 @@ private:
     IdGeneratorFn nextId_;
     IStagingStore* staging_;
     IUploadScheduler* uploads_;
+    IFileDownloader* downloader_;
     std::unordered_set<std::string> dirtyFiles_;
     mutable std::mutex mutex_;
 };

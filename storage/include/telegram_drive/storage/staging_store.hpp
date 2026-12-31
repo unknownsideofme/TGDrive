@@ -37,7 +37,13 @@ public:
 
     [[nodiscard]] Result<std::uint64_t> fileSize(std::string_view fileId) const override;
     [[nodiscard]] Result<std::string> computeSha256(std::string_view fileId) const override;
+    [[nodiscard]] Status installFile(
+        std::string_view fileId,
+        const std::string& sourceTempPath,
+        bool overwriteExisting = false
+    ) override;
     void remove(std::string_view fileId) override;
+    std::size_t cleanupStaleTempFiles();
 
 private:
     [[nodiscard]] static bool isValidFileId(std::string_view fileId) noexcept;

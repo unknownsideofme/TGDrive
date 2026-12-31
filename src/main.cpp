@@ -15,6 +15,7 @@
 #include "telegram_drive/metadata/file_repository.hpp"
 #include "telegram_drive/metadata/inode_manager.hpp"
 #include "telegram_drive/metadata/schema.hpp"
+#include "telegram_drive/storage/download_manager.hpp"
 #include "telegram_drive/storage/staging_store.hpp"
 #include "telegram_drive/storage/upload_manager.hpp"
 
@@ -74,8 +75,15 @@ int main(int argc, char* argv[]) {
             }
 
             tgdrive::storage::LocalStagingStore staging(stagingDir);
+            staging.cleanupStaleTempFiles();
             tgdrive::ipc::UnixSocketClient ipcClient(socketPath);
             tgdrive::ipc::IpcStorageBackend storageBackend(ipcClient);
+            tgdrive::storage::DownloadManager downloader(
+                storageBackend,
+                staging,
+                std::filesystem::path(stagingDir) / ".downloads"
+            );
+            downloader.cleanupIncompleteDownloads();
 
             tgdrive::VirtualFsService* servicePtr = nullptr;
             tgdrive::storage::UploadManager uploader(
@@ -115,7 +123,8 @@ int main(int argc, char* argv[]) {
                 nullptr,
                 nullptr,
                 &staging,
-                &uploader
+                &uploader,
+                &downloader
             );
             servicePtr = &service;
             StopUploaderGuard stopBeforeServiceDies{uploader};

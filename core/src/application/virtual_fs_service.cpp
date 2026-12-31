@@ -46,7 +46,8 @@ VirtualFsService::VirtualFsService(
     ClockFn clock,
     IdGeneratorFn nextId,
     IStagingStore* staging,
-    IUploadScheduler* uploads
+    IUploadScheduler* uploads,
+    IFileDownloader* downloader
 )
     : directories_(directories),
       files_(files),
@@ -55,7 +56,8 @@ VirtualFsService::VirtualFsService(
       clock_(clock ? std::move(clock) : defaultClock),
       nextId_(nextId ? std::move(nextId) : defaultIdGenerator),
       staging_(staging),
-      uploads_(uploads) {}
+      uploads_(uploads),
+      downloader_(downloader) {}
 
 void VirtualFsService::defaultTransaction(const std::function<void()>& fn) {
     fn();
@@ -144,6 +146,10 @@ Result<VirtualFsService::ResolvedNode> VirtualFsService::resolveNode(
             .parentId = parentId.value(),
             .name = file->name,
             .attributes = toAttributes(*file),
+            .remoteStatus = file->remoteStatus,
+            .sha256 = file->sha256,
+            .telegramChatId = file->telegramChatId,
+            .telegramMessageId = file->telegramMessageId,
         });
     }
 
@@ -214,25 +220,58 @@ Result<ByteBuffer> VirtualFsService::readFile(
     std::uint64_t offset,
     std::size_t length
 ) const {
+    DownloadTask pendingDownload;
+    std::string fileId;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto normalized = normalizePath(path);
+        if (!normalized.hasValue()) {
+            return Result<ByteBuffer>::fail(normalized.error());
+        }
+
+        const auto node = resolveNode(normalized.value());
+        if (!node.hasValue()) {
+            return Result<ByteBuffer>::fail(node.error());
+        }
+        if (node.value().type != NodeType::File) {
+            return Result<ByteBuffer>::fail(FsError::IsADirectory);
+        }
+
+        fileId = node.value().id;
+        if (staging_ != nullptr && staging_->exists(fileId)) {
+            return staging_->readAt(fileId, offset, length);
+        }
+
+        const bool hasRemote =
+            downloader_ != nullptr &&
+            staging_ != nullptr &&
+            node.value().remoteStatus == kRemoteStatusUploaded &&
+            node.value().telegramChatId.has_value() &&
+            node.value().telegramMessageId.has_value();
+        if (!hasRemote) {
+            return Result<ByteBuffer>::ok({});
+        }
+
+        pendingDownload = DownloadTask{
+            .fileId = fileId,
+            .chatId = *node.value().telegramChatId,
+            .messageId = *node.value().telegramMessageId,
+            .expectedSizeBytes = node.value().attributes.sizeBytes,
+            .expectedSha256 = node.value().sha256,
+        };
+    }
+
+    // Never hold mutex_ during remote download network I/O.
+    const auto dlStatus = downloader_->ensureAvailable(pendingDownload);
+    if (!dlStatus.hasValue()) {
+        return Result<ByteBuffer>::fail(dlStatus.error());
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto normalized = normalizePath(path);
-    if (!normalized.hasValue()) {
-        return Result<ByteBuffer>::fail(normalized.error());
+    if (!files_.findById(fileId).has_value()) {
+        return Result<ByteBuffer>::fail(FsError::NotFound);
     }
-
-    const auto node = resolveNode(normalized.value());
-    if (!node.hasValue()) {
-        return Result<ByteBuffer>::fail(node.error());
-    }
-    if (node.value().type != NodeType::File) {
-        return Result<ByteBuffer>::fail(FsError::IsADirectory);
-    }
-
-    // shortcut: reads from local staging until Milestone 5 adds lazy remote downloads & cache.
-    if (staging_ != nullptr && staging_->exists(node.value().id)) {
-        return staging_->readAt(node.value().id, offset, length);
-    }
-    return Result<ByteBuffer>::ok({});
+    return staging_->readAt(fileId, offset, length);
 }
 
 Status VirtualFsService::createDirectory(std::string_view path) {
@@ -539,6 +578,11 @@ Status VirtualFsService::flushFile(std::string_view path) {
         return Status::fail(FsError::IsADirectory);
     }
     if (!dirtyFiles_.contains(node.value().id) || !staging_->exists(node.value().id)) {
+        return okStatus();
+    }
+    // shortcut: keep macOS AppleDouble sidecars local so Telegram is not polluted; revisit with xattrs in Milestone 8.
+    if (node.value().name.rfind("._", 0) == 0) {
+        dirtyFiles_.erase(node.value().id);
         return okStatus();
     }
 

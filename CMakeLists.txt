@@ -33,6 +33,7 @@ add_library(tgdrive_storage
     storage/src/sha256.cpp
     storage/src/staging_store.cpp
     storage/src/upload_manager.cpp
+    storage/src/download_manager.cpp
 )
 target_include_directories(tgdrive_storage PUBLIC storage/include)
 target_link_libraries(tgdrive_storage PUBLIC tgdrive_core)
@@ -65,6 +66,7 @@ add_executable(tgdrive_unit_tests
     tests/unit/test_fuse_adapter.cpp
     tests/unit/test_ipc_storage_backend.cpp
     tests/unit/test_staging_and_upload.cpp
+    tests/unit/test_download_manager.cpp
 )
 target_link_libraries(
     tgdrive_unit_tests
