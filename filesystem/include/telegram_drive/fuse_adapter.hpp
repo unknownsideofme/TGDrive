@@ -22,7 +22,8 @@ class FuseAdapter {
 public:
     explicit FuseAdapter(
         const IReadOnlyFilesystem& readFs,
-        IMutableMetadataFilesystem* mutableFs = nullptr
+        IMutableMetadataFilesystem* mutableFs = nullptr,
+        IWritableFileContent* writableContent = nullptr
     );
 
     [[nodiscard]] static int toErrno(FsError error) noexcept;
@@ -45,6 +46,16 @@ public:
         off_t offset,
         struct fuse_file_info* fi
     ) const;
+    [[nodiscard]] int write(
+        const char* path,
+        const char* buf,
+        size_t size,
+        off_t offset,
+        struct fuse_file_info* fi
+    );
+    [[nodiscard]] int truncate(const char* path, off_t size, struct fuse_file_info* fi);
+    [[nodiscard]] int flush(const char* path, struct fuse_file_info* fi);
+    [[nodiscard]] int release(const char* path, struct fuse_file_info* fi);
     [[nodiscard]] int statfs(const char* path, struct statvfs* st) const;
 
     [[nodiscard]] int mkdir(const char* path, mode_t mode);
@@ -65,11 +76,15 @@ public:
         struct fuse_file_info* fi
     );
 
-    [[nodiscard]] static fuse_operations makeOperations(bool enableMetadataMutations = false) noexcept;
+    [[nodiscard]] static fuse_operations makeOperations(
+        bool enableMetadataMutations = false,
+        bool enableContentWrites = false
+    ) noexcept;
 
 private:
     const IReadOnlyFilesystem& readFs_;
     IMutableMetadataFilesystem* mutableFs_;
+    IWritableFileContent* writableContent_;
 };
 
 }  // namespace tgdrive

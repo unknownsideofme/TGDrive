@@ -43,6 +43,7 @@ class IFileRepository {
 public:
     virtual ~IFileRepository() = default;
 
+    [[nodiscard]] virtual std::optional<FileRecord> findById(std::string_view id) const = 0;
     [[nodiscard]] virtual std::optional<FileRecord> findChild(
         std::string_view parentId,
         std::string_view name
@@ -59,6 +60,29 @@ public:
         std::uint64_t modifiedAtEpochSec
     ) = 0;
     virtual void softDelete(std::string_view id, std::uint64_t deletedAtEpochSec) = 0;
+
+    virtual void updateLocalContent(
+        std::string_view id,
+        std::uint64_t sizeBytes,
+        std::optional<std::string_view> sha256,
+        std::string_view remoteStatus,
+        std::uint64_t modifiedAtEpochSec
+    ) = 0;
+
+    virtual void markUploaded(
+        std::string_view id,
+        std::string_view telegramChatId,
+        std::string_view telegramMessageId,
+        std::string_view sha256,
+        std::uint64_t sizeBytes,
+        std::uint64_t modifiedAtEpochSec
+    ) = 0;
+
+    virtual void updateRemoteStatus(
+        std::string_view id,
+        std::string_view remoteStatus,
+        std::uint64_t modifiedAtEpochSec
+    ) = 0;
 };
 
 }  // namespace tgdrive

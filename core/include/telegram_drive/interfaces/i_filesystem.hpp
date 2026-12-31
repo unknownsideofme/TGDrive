@@ -43,4 +43,23 @@ public:
     [[nodiscard]] virtual Status removeDirectory(std::string_view path) = 0;
 };
 
+class IWritableFileContent {
+public:
+    virtual ~IWritableFileContent() = default;
+
+    [[nodiscard]] virtual Result<std::size_t> writeFile(
+        std::string_view path,
+        std::uint64_t offset,
+        const std::uint8_t* data,
+        std::size_t length
+    ) = 0;
+
+    [[nodiscard]] virtual Status truncateFile(
+        std::string_view path,
+        std::uint64_t newSize
+    ) = 0;
+
+    [[nodiscard]] virtual Status flushFile(std::string_view path) = 0;
+};
+
 }  // namespace tgdrive

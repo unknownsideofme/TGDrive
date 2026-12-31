@@ -6,13 +6,18 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #include "telegram_drive/interfaces/i_filesystem.hpp"
 #include "telegram_drive/interfaces/i_repositories.hpp"
+#include "telegram_drive/interfaces/i_storage_services.hpp"
 
 namespace tgdrive {
 
-class VirtualFsService final : public IReadOnlyFilesystem, public IMutableMetadataFilesystem {
+class VirtualFsService final
+    : public IReadOnlyFilesystem,
+      public IMutableMetadataFilesystem,
+      public IWritableFileContent {
 public:
     using ClockFn = std::function<std::uint64_t()>;
     using IdGeneratorFn = std::function<std::string()>;
@@ -24,7 +29,9 @@ public:
         IInodeAllocator& inodes,
         TransactionFn runInTransaction = defaultTransaction,
         ClockFn clock = defaultClock,
-        IdGeneratorFn nextId = defaultIdGenerator
+        IdGeneratorFn nextId = defaultIdGenerator,
+        IStagingStore* staging = nullptr,
+        IUploadScheduler* uploads = nullptr
     );
 
     [[nodiscard]] Result<NodeAttributes> getAttributes(std::string_view path) const override;
@@ -44,6 +51,26 @@ public:
     ) override;
     [[nodiscard]] Status removeFile(std::string_view path) override;
     [[nodiscard]] Status removeDirectory(std::string_view path) override;
+
+    [[nodiscard]] Result<std::size_t> writeFile(
+        std::string_view path,
+        std::uint64_t offset,
+        const std::uint8_t* data,
+        std::size_t length
+    ) override;
+    [[nodiscard]] Status truncateFile(std::string_view path, std::uint64_t newSize) override;
+    [[nodiscard]] Status flushFile(std::string_view path) override;
+
+    // Called by upload worker threads; acquires mutex_ independently.
+    void recordUploadConfirmed(
+        std::string_view fileId,
+        std::string_view chatId,
+        std::string_view messageId,
+        std::string_view sha256,
+        std::uint64_t sizeBytes
+    );
+    void recordUploadFailed(std::string_view fileId);
+    [[nodiscard]] bool isFileDeleted(std::string_view fileId) const;
 
 private:
     static void defaultTransaction(const std::function<void()>& fn);
@@ -71,6 +98,9 @@ private:
     TransactionFn runInTransaction_;
     ClockFn clock_;
     IdGeneratorFn nextId_;
+    IStagingStore* staging_;
+    IUploadScheduler* uploads_;
+    std::unordered_set<std::string> dirtyFiles_;
     mutable std::mutex mutex_;
 };
 

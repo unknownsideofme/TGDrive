@@ -2,10 +2,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <iomanip>
 #include <random>
 #include <sstream>
-#include <iomanip>
-#include <unordered_set>
 
 #include "telegram_drive/domain/path.hpp"
 
@@ -16,7 +15,6 @@ namespace {
 constexpr const char* kRootId = "root";
 constexpr std::uint32_t kDirPermissions = 0755U;
 constexpr std::uint32_t kFilePermissions = 0644U;
-constexpr const char* kRemoteStatusLocalOnly = "LOCAL_ONLY";
 
 NodeAttributes toAttributes(const DirectoryRecord& dir) {
     return NodeAttributes{
@@ -46,14 +44,18 @@ VirtualFsService::VirtualFsService(
     IInodeAllocator& inodes,
     TransactionFn runInTransaction,
     ClockFn clock,
-    IdGeneratorFn nextId
+    IdGeneratorFn nextId,
+    IStagingStore* staging,
+    IUploadScheduler* uploads
 )
     : directories_(directories),
       files_(files),
       inodes_(inodes),
-      runInTransaction_(std::move(runInTransaction)),
-      clock_(std::move(clock)),
-      nextId_(std::move(nextId)) {}
+      runInTransaction_(runInTransaction ? std::move(runInTransaction) : defaultTransaction),
+      clock_(clock ? std::move(clock) : defaultClock),
+      nextId_(nextId ? std::move(nextId) : defaultIdGenerator),
+      staging_(staging),
+      uploads_(uploads) {}
 
 void VirtualFsService::defaultTransaction(const std::function<void()>& fn) {
     fn();
@@ -209,8 +211,8 @@ Result<std::vector<DirEntry>> VirtualFsService::readDirectory(std::string_view p
 
 Result<ByteBuffer> VirtualFsService::readFile(
     std::string_view path,
-    std::uint64_t /*offset*/,
-    std::size_t /*length*/
+    std::uint64_t offset,
+    std::size_t length
 ) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto normalized = normalizePath(path);
@@ -225,7 +227,11 @@ Result<ByteBuffer> VirtualFsService::readFile(
     if (node.value().type != NodeType::File) {
         return Result<ByteBuffer>::fail(FsError::IsADirectory);
     }
-    // File contents arrive in Milestones 3–5 (Telegram + lazy download cache).
+
+    // shortcut: reads from local staging until Milestone 5 adds lazy remote downloads & cache.
+    if (staging_ != nullptr && staging_->exists(node.value().id)) {
+        return staging_->readAt(node.value().id, offset, length);
+    }
     return Result<ByteBuffer>::ok({});
 }
 
@@ -368,6 +374,12 @@ Status VirtualFsService::rename(
             files_.move(source.value().id, destParentId.value(), destName, now);
         }
     });
+    if (existingFile.has_value()) {
+        dirtyFiles_.erase(existingFile->id);
+        if (staging_ != nullptr) {
+            staging_->remove(existingFile->id);
+        }
+    }
     return okStatus();
 }
 
@@ -388,6 +400,10 @@ Status VirtualFsService::removeFile(std::string_view path) {
 
     const std::uint64_t now = clock_();
     runInTransaction_([&] { files_.softDelete(node.value().id, now); });
+    dirtyFiles_.erase(node.value().id);
+    if (staging_ != nullptr) {
+        staging_->remove(node.value().id);
+    }
     return okStatus();
 }
 
@@ -416,6 +432,180 @@ Status VirtualFsService::removeDirectory(std::string_view path) {
     const std::uint64_t now = clock_();
     runInTransaction_([&] { directories_.softDelete(node.value().id, now); });
     return okStatus();
+}
+
+Result<std::size_t> VirtualFsService::writeFile(
+    std::string_view path,
+    std::uint64_t offset,
+    const std::uint8_t* data,
+    std::size_t length
+) {
+    if (staging_ == nullptr) {
+        return Result<std::size_t>::fail(FsError::IoError);
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Result<std::size_t>::fail(normalized.error());
+    }
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) {
+        return Result<std::size_t>::fail(node.error());
+    }
+    if (node.value().type != NodeType::File) {
+        return Result<std::size_t>::fail(FsError::IsADirectory);
+    }
+
+    const auto written = staging_->writeAt(node.value().id, offset, data, length);
+    if (!written.hasValue()) {
+        return written;
+    }
+
+    const auto size = staging_->fileSize(node.value().id);
+    if (!size.hasValue()) {
+        return Result<std::size_t>::fail(size.error());
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        files_.updateLocalContent(
+            node.value().id,
+            size.value(),
+            std::nullopt,
+            kRemoteStatusLocalOnly,
+            now
+        );
+    });
+    dirtyFiles_.insert(node.value().id);
+    return written;
+}
+
+Status VirtualFsService::truncateFile(std::string_view path, std::uint64_t newSize) {
+    if (staging_ == nullptr) {
+        return Status::fail(FsError::IoError);
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Status::fail(normalized.error());
+    }
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) {
+        return Status::fail(node.error());
+    }
+    if (node.value().type != NodeType::File) {
+        return Status::fail(FsError::IsADirectory);
+    }
+
+    const auto truncStatus = staging_->truncate(node.value().id, newSize);
+    if (!truncStatus.hasValue()) {
+        return truncStatus;
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        files_.updateLocalContent(
+            node.value().id,
+            newSize,
+            std::nullopt,
+            kRemoteStatusLocalOnly,
+            now
+        );
+    });
+    dirtyFiles_.insert(node.value().id);
+    return okStatus();
+}
+
+Status VirtualFsService::flushFile(std::string_view path) {
+    if (staging_ == nullptr || uploads_ == nullptr) {
+        return okStatus();
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Status::fail(normalized.error());
+    }
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) {
+        return Status::fail(node.error());
+    }
+    if (node.value().type != NodeType::File) {
+        return Status::fail(FsError::IsADirectory);
+    }
+    if (!dirtyFiles_.contains(node.value().id) || !staging_->exists(node.value().id)) {
+        return okStatus();
+    }
+
+    const auto size = staging_->fileSize(node.value().id);
+    if (!size.hasValue()) {
+        return Status::fail(size.error());
+    }
+    const auto sha = staging_->computeSha256(node.value().id);
+    if (!sha.hasValue()) {
+        return Status::fail(sha.error());
+    }
+
+    UploadTask task{
+        .fileId = node.value().id,
+        .localPath = staging_->pathFor(node.value().id),
+        .filename = node.value().name,
+        .sizeBytes = size.value(),
+        .sha256 = sha.value(),
+    };
+
+    if (!uploads_->enqueue(std::move(task))) {
+        return Status::fail(FsError::Busy);
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        files_.updateLocalContent(
+            node.value().id,
+            size.value(),
+            sha.value(),
+            kRemoteStatusQueued,
+            now
+        );
+    });
+    dirtyFiles_.erase(node.value().id);
+    return okStatus();
+}
+
+void VirtualFsService::recordUploadConfirmed(
+    std::string_view fileId,
+    std::string_view chatId,
+    std::string_view messageId,
+    std::string_view sha256,
+    std::uint64_t sizeBytes
+) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!files_.findById(fileId).has_value()) {
+        return;
+    }
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        files_.markUploaded(fileId, chatId, messageId, sha256, sizeBytes, now);
+    });
+}
+
+void VirtualFsService::recordUploadFailed(std::string_view fileId) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!files_.findById(fileId).has_value()) {
+        return;
+    }
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] { files_.updateRemoteStatus(fileId, kRemoteStatusFailed, now); });
+}
+
+bool VirtualFsService::isFileDeleted(std::string_view fileId) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return !files_.findById(fileId).has_value();
 }
 
 }  // namespace tgdrive

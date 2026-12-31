@@ -48,6 +48,7 @@ TEST(FuseAdapterTest, mapsDomainErrorsToNegatedErrno) {
     EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::InvalidPath), -EINVAL);
     EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::PermissionDenied), -EACCES);
     EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::IoError), -EIO);
+    EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::Busy), -EAGAIN);
 }
 
 TEST(FuseAdapterTest, getattrPopulatesStatForFileAndDirectory) {
@@ -148,6 +149,12 @@ TEST(FuseAdapterTest, makeOperationsSeparatesReadOnlyAndMutableCallbacks) {
     EXPECT_NE(rwOps.chown, nullptr);
     EXPECT_NE(rwOps.utimens, nullptr);
     EXPECT_EQ(rwOps.write, nullptr);
+
+    const fuse_operations writeOps = tgdrive::FuseAdapter::makeOperations(true, true);
+    EXPECT_NE(writeOps.write, nullptr);
+    EXPECT_NE(writeOps.truncate, nullptr);
+    EXPECT_NE(writeOps.flush, nullptr);
+    EXPECT_NE(writeOps.release, nullptr);
 }
 
 TEST(FuseAdapterTest, mutableCallbacksForwardToMetadataFilesystem) {

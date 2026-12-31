@@ -1,4 +1,6 @@
+#include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -6,26 +8,40 @@
 #include "telegram_drive/application/read_only_fs.hpp"
 #include "telegram_drive/application/virtual_fs_service.hpp"
 #include "telegram_drive/fuse_adapter.hpp"
+#include "telegram_drive/ipc/ipc_storage_backend.hpp"
+#include "telegram_drive/ipc/unix_socket_client.hpp"
 #include "telegram_drive/metadata/database.hpp"
 #include "telegram_drive/metadata/directory_repository.hpp"
 #include "telegram_drive/metadata/file_repository.hpp"
 #include "telegram_drive/metadata/inode_manager.hpp"
 #include "telegram_drive/metadata/schema.hpp"
+#include "telegram_drive/storage/staging_store.hpp"
+#include "telegram_drive/storage/upload_manager.hpp"
 
 int main(int argc, char* argv[]) {
     std::string dbPath;
+    std::string stagingDir;
+    std::string socketPath;
     std::vector<char*> fuseArgv;
     fuseArgv.push_back(argv[0]);
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
-        if (arg == "--db" && i + 1 < argc) {
+        if ((arg == "--db" || arg == "--staging" || arg == "--socket") && i + 1 >= argc) {
+            std::cerr << "Error: " << arg << " requires a value\n";
+            return 1;
+        }
+        if (arg == "--db") {
             dbPath = argv[++i];
             continue;
         }
-        if (arg == "--db") {
-            std::cerr << "Error: --db requires a file path\n";
-            return 1;
+        if (arg == "--staging") {
+            stagingDir = argv[++i];
+            continue;
+        }
+        if (arg == "--socket") {
+            socketPath = argv[++i];
+            continue;
         }
         fuseArgv.push_back(argv[i]);
     }
@@ -34,20 +50,81 @@ int main(int argc, char* argv[]) {
 
     if (!dbPath.empty()) {
         try {
+            if (stagingDir.empty()) {
+                const auto dbParent = std::filesystem::path(dbPath).parent_path();
+                stagingDir = (dbParent.empty() ? std::filesystem::path(".") : dbParent) / "staging";
+            }
+
             tgdrive::metadata::Database db(dbPath);
             tgdrive::metadata::migrateSchema(db, now);
             tgdrive::metadata::SqliteDirectoryRepository dirs(db);
             tgdrive::metadata::SqliteFileRepository files(db);
             tgdrive::metadata::SqliteInodeManager inodes(db);
+
+            if (socketPath.empty()) {
+                tgdrive::VirtualFsService service(
+                    dirs,
+                    files,
+                    inodes,
+                    [&](const std::function<void()>& fn) { db.inTransaction(fn); }
+                );
+                tgdrive::FuseAdapter adapter(service, &service);
+                const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(true, false);
+                return fuse_main(static_cast<int>(fuseArgv.size()), fuseArgv.data(), &ops, &adapter);
+            }
+
+            tgdrive::storage::LocalStagingStore staging(stagingDir);
+            tgdrive::ipc::UnixSocketClient ipcClient(socketPath);
+            tgdrive::ipc::IpcStorageBackend storageBackend(ipcClient);
+
+            tgdrive::VirtualFsService* servicePtr = nullptr;
+            tgdrive::storage::UploadManager uploader(
+                storageBackend,
+                [&](const tgdrive::UploadTask& task, const tgdrive::UploadResult& res) {
+                    if (servicePtr != nullptr) {
+                        servicePtr->recordUploadConfirmed(
+                            task.fileId,
+                            res.id.chatId,
+                            res.id.messageId,
+                            task.sha256,
+                            res.sizeBytes
+                        );
+                    }
+                },
+                [&](const tgdrive::UploadTask& task, tgdrive::StorageError, const std::string&) {
+                    if (servicePtr != nullptr) {
+                        servicePtr->recordUploadFailed(task.fileId);
+                    }
+                },
+                {},
+                [&](const tgdrive::UploadTask& task) {
+                    return servicePtr != nullptr && servicePtr->isFileDeleted(task.fileId);
+                }
+            );
+
+            struct StopUploaderGuard {
+                tgdrive::storage::UploadManager& mgr;
+                ~StopUploaderGuard() { mgr.stop(); }
+            };
+
             tgdrive::VirtualFsService service(
                 dirs,
                 files,
                 inodes,
-                [&](const std::function<void()>& fn) { db.inTransaction(fn); }
+                [&](const std::function<void()>& fn) { db.inTransaction(fn); },
+                nullptr,
+                nullptr,
+                &staging,
+                &uploader
             );
-            tgdrive::FuseAdapter adapter(service, &service);
-            const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(true);
-            return fuse_main(static_cast<int>(fuseArgv.size()), fuseArgv.data(), &ops, &adapter);
+            servicePtr = &service;
+            StopUploaderGuard stopBeforeServiceDies{uploader};
+
+            tgdrive::FuseAdapter adapter(service, &service, &service);
+            const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(true, true);
+            const int rc = fuse_main(static_cast<int>(fuseArgv.size()), fuseArgv.data(), &ops, &adapter);
+            uploader.waitForIdle();
+            return rc;
         } catch (const std::exception& exc) {
             std::cerr << "Error initializing metadata database: " << exc.what() << "\n";
             return 1;
@@ -73,6 +150,6 @@ int main(int argc, char* argv[]) {
     fs.addDirectory("/Images", now);
 
     tgdrive::FuseAdapter adapter(fs);
-    const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(false);
+    const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(false, false);
     return fuse_main(static_cast<int>(fuseArgv.size()), fuseArgv.data(), &ops, &adapter);
 }

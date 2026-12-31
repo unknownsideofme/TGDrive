@@ -8,6 +8,11 @@
 
 namespace tgdrive {
 
+inline constexpr const char* kRemoteStatusLocalOnly = "LOCAL_ONLY";
+inline constexpr const char* kRemoteStatusQueued = "QUEUED";
+inline constexpr const char* kRemoteStatusUploaded = "UPLOADED";
+inline constexpr const char* kRemoteStatusFailed = "FAILED";
+
 enum class NodeType {
     File,
     Directory,
@@ -22,6 +27,7 @@ enum class FsError {
     InvalidPath,
     PermissionDenied,
     IoError,
+    Busy,
 };
 
 template <typename T>
@@ -87,6 +93,9 @@ struct FileRecord {
     std::string remoteStatus;
     std::uint64_t createdAtEpochSec;
     std::uint64_t modifiedAtEpochSec;
+    std::optional<std::string> sha256 = std::nullopt;
+    std::optional<std::string> telegramChatId = std::nullopt;
+    std::optional<std::string> telegramMessageId = std::nullopt;
 };
 
 using ByteBuffer = std::vector<std::uint8_t>;

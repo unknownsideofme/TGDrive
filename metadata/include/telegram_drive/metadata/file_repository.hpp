@@ -9,6 +9,7 @@ class SqliteFileRepository final : public IFileRepository {
 public:
     explicit SqliteFileRepository(Database& db);
 
+    [[nodiscard]] std::optional<FileRecord> findById(std::string_view id) const override;
     [[nodiscard]] std::optional<FileRecord> findChild(
         std::string_view parentId,
         std::string_view name
@@ -25,6 +26,29 @@ public:
         std::uint64_t modifiedAtEpochSec
     ) override;
     void softDelete(std::string_view id, std::uint64_t deletedAtEpochSec) override;
+
+    void updateLocalContent(
+        std::string_view id,
+        std::uint64_t sizeBytes,
+        std::optional<std::string_view> sha256,
+        std::string_view remoteStatus,
+        std::uint64_t modifiedAtEpochSec
+    ) override;
+
+    void markUploaded(
+        std::string_view id,
+        std::string_view telegramChatId,
+        std::string_view telegramMessageId,
+        std::string_view sha256,
+        std::uint64_t sizeBytes,
+        std::uint64_t modifiedAtEpochSec
+    ) override;
+
+    void updateRemoteStatus(
+        std::string_view id,
+        std::string_view remoteStatus,
+        std::uint64_t modifiedAtEpochSec
+    ) override;
 
 private:
     Database& db_;

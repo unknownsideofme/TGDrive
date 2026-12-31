@@ -50,6 +50,32 @@ int cbRead(const char* path, char* buf, size_t size, off_t offset, struct fuse_f
     return adapter != nullptr ? adapter->read(path, buf, size, offset, fi) : -EIO;
 }
 
+int cbWrite(
+    const char* path,
+    const char* buf,
+    size_t size,
+    off_t offset,
+    struct fuse_file_info* fi
+) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->write(path, buf, size, offset, fi) : -EIO;
+}
+
+int cbTruncate(const char* path, off_t size, struct fuse_file_info* fi) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->truncate(path, size, fi) : -EIO;
+}
+
+int cbFlush(const char* path, struct fuse_file_info* fi) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->flush(path, fi) : -EIO;
+}
+
+int cbRelease(const char* path, struct fuse_file_info* fi) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->release(path, fi) : -EIO;
+}
+
 int cbStatfs(const char* path, struct statvfs* st) {
     auto* adapter = activeAdapter();
     return adapter != nullptr ? adapter->statfs(path, st) : -EIO;
@@ -99,9 +125,10 @@ int cbUtimens(const char* path, const struct timespec tv[2], struct fuse_file_in
 
 FuseAdapter::FuseAdapter(
     const IReadOnlyFilesystem& readFs,
-    IMutableMetadataFilesystem* mutableFs
+    IMutableMetadataFilesystem* mutableFs,
+    IWritableFileContent* writableContent
 )
-    : readFs_(readFs), mutableFs_(mutableFs) {}
+    : readFs_(readFs), mutableFs_(mutableFs), writableContent_(writableContent) {}
 
 int FuseAdapter::toErrno(FsError error) noexcept {
     switch (error) {
@@ -121,6 +148,8 @@ int FuseAdapter::toErrno(FsError error) noexcept {
             return -EACCES;
         case FsError::IoError:
             return -EIO;
+        case FsError::Busy:
+            return -EAGAIN;
     }
     return -EIO;
 }
@@ -206,6 +235,51 @@ int FuseAdapter::read(
         std::memcpy(buf, data.data(), copyBytes);
     }
     return static_cast<int>(copyBytes);
+}
+
+int FuseAdapter::write(
+    const char* path,
+    const char* buf,
+    size_t size,
+    off_t offset,
+    struct fuse_file_info* /*fi*/
+) {
+    if (writableContent_ == nullptr) return -EROFS;
+    if (path == nullptr || (size > 0 && buf == nullptr) || offset < 0) return -EINVAL;
+
+    const auto result = writableContent_->writeFile(
+        path,
+        static_cast<std::uint64_t>(offset),
+        reinterpret_cast<const std::uint8_t*>(buf),
+        size
+    );
+    if (!result.hasValue()) return toErrno(result.error());
+    return static_cast<int>(std::min<std::size_t>(
+        result.value(),
+        static_cast<std::size_t>(std::numeric_limits<int>::max())
+    ));
+}
+
+int FuseAdapter::truncate(const char* path, off_t size, struct fuse_file_info* /*fi*/) {
+    if (writableContent_ == nullptr) return -EROFS;
+    if (path == nullptr || size < 0) return -EINVAL;
+
+    const auto status = writableContent_->truncateFile(path, static_cast<std::uint64_t>(size));
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+int FuseAdapter::flush(const char* path, struct fuse_file_info* /*fi*/) {
+    if (writableContent_ == nullptr || path == nullptr) return 0;
+
+    const auto status = writableContent_->flushFile(path);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+int FuseAdapter::release(const char* path, struct fuse_file_info* /*fi*/) {
+    if (writableContent_ == nullptr || path == nullptr) return 0;
+
+    const auto status = writableContent_->flushFile(path);
+    return status.hasValue() ? 0 : toErrno(status.error());
 }
 
 int FuseAdapter::statfs(const char* /*path*/, struct statvfs* st) const {
@@ -295,7 +369,10 @@ int FuseAdapter::utimens(
     return attrs.hasValue() ? 0 : toErrno(attrs.error());
 }
 
-fuse_operations FuseAdapter::makeOperations(bool enableMetadataMutations) noexcept {
+fuse_operations FuseAdapter::makeOperations(
+    bool enableMetadataMutations,
+    bool enableContentWrites
+) noexcept {
     fuse_operations ops{};
     ops.init = cbInit;
     ops.getattr = cbGetattr;
@@ -313,6 +390,12 @@ fuse_operations FuseAdapter::makeOperations(bool enableMetadataMutations) noexce
         ops.chmod = cbChmod;
         ops.chown = cbChown;
         ops.utimens = cbUtimens;
+    }
+    if (enableContentWrites) {
+        ops.write = cbWrite;
+        ops.truncate = cbTruncate;
+        ops.flush = cbFlush;
+        ops.release = cbRelease;
     }
     return ops;
 }
