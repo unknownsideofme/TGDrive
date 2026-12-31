@@ -35,7 +35,7 @@ public enum StatusReader {
         }
         defer { sqlite3_close(handle) }
 
-        let total = queryInt(handle, "SELECT COUNT(*) FROM files WHERE deleted_at IS NULL;")
+        let total = queryInt(handle, "SELECT COUNT(*) FROM files WHERE deleted_at IS NULL AND remote_status != 'SYMLINK';")
         let uploaded = queryInt(handle, "SELECT COUNT(*) FROM files WHERE deleted_at IS NULL AND remote_status = 'UPLOADED';")
         let queued = queryInt(handle, "SELECT COUNT(*) FROM files WHERE deleted_at IS NULL AND remote_status = 'QUEUED';")
         let failed = queryInt(handle, "SELECT COUNT(*) FROM files WHERE deleted_at IS NULL AND remote_status = 'FAILED';")

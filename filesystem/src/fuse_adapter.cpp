@@ -77,6 +77,21 @@ int cbRelease(const char* path, struct fuse_file_info* fi) {
     return adapter != nullptr ? adapter->release(path, fi) : -EIO;
 }
 
+int cbFsync(const char* path, int datasync, struct fuse_file_info* fi) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->fsync(path, datasync, fi) : -EIO;
+}
+
+int cbReadlink(const char* path, char* buf, size_t size) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->readlink(path, buf, size) : -EIO;
+}
+
+int cbSymlink(const char* target, const char* linkPath) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->symlink(target, linkPath) : -EIO;
+}
+
 int cbAccess(const char* path, int mask) {
     auto* adapter = activeAdapter();
     return adapter != nullptr ? adapter->access(path, mask) : -EIO;
@@ -190,7 +205,12 @@ void FuseAdapter::fillStat(const NodeAttributes& attrs, struct stat& st) noexcep
     st.st_uid = getuid();
     st.st_gid = getgid();
 
-    const mode_t typeBits = (attrs.type == NodeType::Directory) ? S_IFDIR : S_IFREG;
+    mode_t typeBits = S_IFREG;
+    if (attrs.type == NodeType::Directory) {
+        typeBits = S_IFDIR;
+    } else if (attrs.type == NodeType::Symlink) {
+        typeBits = S_IFLNK;
+    }
     st.st_mode = static_cast<mode_t>(typeBits | (attrs.permissions & 0777U));
     st.st_nlink = (attrs.type == NodeType::Directory) ? 2 : 1;
     st.st_size = static_cast<off_t>(attrs.sizeBytes);
@@ -243,6 +263,7 @@ int FuseAdapter::open(const char* path, struct fuse_file_info* fi) const {
     const auto attrs = readFs_.getAttributes(path);
     if (!attrs.hasValue()) return toErrno(attrs.error());
     if (attrs.value().type == NodeType::Directory) return -EISDIR;
+    if (attrs.value().type == NodeType::Symlink) return -ELOOP;
     return 0;
 }
 
@@ -309,6 +330,35 @@ int FuseAdapter::release(const char* path, struct fuse_file_info* /*fi*/) {
     if (writableContent_ == nullptr || path == nullptr) return 0;
 
     const auto status = writableContent_->flushFile(path);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+int FuseAdapter::fsync(const char* path, int /*datasync*/, struct fuse_file_info* /*fi*/) {
+    if (writableContent_ == nullptr || path == nullptr) return 0;
+
+    const auto status = writableContent_->flushFile(path);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+int FuseAdapter::readlink(const char* path, char* buf, size_t size) {
+    if (path == nullptr || buf == nullptr || size == 0) return -EINVAL;
+
+    const auto target = readFs_.readLink(path);
+    if (!target.hasValue()) return toErrno(target.error());
+
+    const std::size_t copyLen = std::min(target.value().size(), size - 1);
+    if (copyLen > 0) {
+        std::memcpy(buf, target.value().data(), copyLen);
+    }
+    buf[copyLen] = '\0';
+    return 0;
+}
+
+int FuseAdapter::symlink(const char* target, const char* linkPath) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (target == nullptr || linkPath == nullptr) return -EINVAL;
+
+    const auto status = mutableFs_->createSymlink(target, linkPath);
     return status.hasValue() ? 0 : toErrno(status.error());
 }
 
@@ -480,6 +530,7 @@ fuse_operations FuseAdapter::makeOperations(
     ops.readdir = cbReaddir;
     ops.open = cbOpen;
     ops.read = cbRead;
+    ops.readlink = cbReadlink;
     ops.statfs = cbStatfs;
     ops.access = cbAccess;
     ops.getxattr = cbGetxattr;
@@ -490,6 +541,7 @@ fuse_operations FuseAdapter::makeOperations(
     if (enableMetadataMutations) {
         ops.mkdir = cbMkdir;
         ops.create = cbCreate;
+        ops.symlink = cbSymlink;
         ops.rename = cbRename;
         ops.unlink = cbUnlink;
         ops.rmdir = cbRmdir;
@@ -502,6 +554,7 @@ fuse_operations FuseAdapter::makeOperations(
         ops.truncate = cbTruncate;
         ops.flush = cbFlush;
         ops.release = cbRelease;
+        ops.fsync = cbFsync;
     }
     return ops;
 }

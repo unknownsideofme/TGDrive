@@ -6,7 +6,7 @@
 
 namespace tgdrive::metadata {
 
-inline constexpr int kLatestSchemaVersion = 4;
+inline constexpr int kLatestSchemaVersion = 5;
 inline constexpr const char* kRootDirectoryId = "root";
 
 void migrateSchema(Database& db, std::uint64_t nowEpochSec);

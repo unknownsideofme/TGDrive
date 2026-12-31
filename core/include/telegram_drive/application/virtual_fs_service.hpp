@@ -46,6 +46,7 @@ public:
         std::uint64_t offset,
         std::size_t length
     ) const override;
+    [[nodiscard]] Result<std::string> readLink(std::string_view path) const override;
 
     [[nodiscard]] Status createDirectory(std::string_view path) override;
     [[nodiscard]] Status createFile(std::string_view path) override;
@@ -58,6 +59,7 @@ public:
     [[nodiscard]] Status removeDirectory(std::string_view path) override;
     [[nodiscard]] Status setPermissions(std::string_view path, std::uint32_t permissions) override;
     [[nodiscard]] Status setModifiedTime(std::string_view path, std::uint64_t modifiedAtEpochSec) override;
+    [[nodiscard]] Status createSymlink(std::string_view target, std::string_view linkPath) override;
 
     [[nodiscard]] Result<std::size_t> writeFile(
         std::string_view path,
@@ -98,6 +100,7 @@ private:
         std::optional<std::string> sha256;
         std::optional<std::string> telegramChatId;
         std::optional<std::string> telegramMessageId;
+        std::optional<std::string> symlinkTarget;
     };
 
     [[nodiscard]] Result<std::string> resolveDirectoryId(std::string_view normalizedPath) const;

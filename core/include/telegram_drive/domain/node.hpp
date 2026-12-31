@@ -12,10 +12,12 @@ inline constexpr const char* kRemoteStatusLocalOnly = "LOCAL_ONLY";
 inline constexpr const char* kRemoteStatusQueued = "QUEUED";
 inline constexpr const char* kRemoteStatusUploaded = "UPLOADED";
 inline constexpr const char* kRemoteStatusFailed = "FAILED";
+inline constexpr const char* kRemoteStatusLocalSymlink = "SYMLINK";
 
 enum class NodeType {
     File,
     Directory,
+    Symlink,
 };
 
 enum class FsError {
@@ -98,6 +100,7 @@ struct FileRecord {
     std::optional<std::string> telegramChatId = std::nullopt;
     std::optional<std::string> telegramMessageId = std::nullopt;
     std::uint32_t permissions = 0644U;
+    std::optional<std::string> symlinkTarget = std::nullopt;
 };
 
 using ByteBuffer = std::vector<std::uint8_t>;

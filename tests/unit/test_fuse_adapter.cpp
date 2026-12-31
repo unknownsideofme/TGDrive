@@ -155,6 +155,9 @@ TEST(FuseAdapterTest, makeOperationsSeparatesReadOnlyAndMutableCallbacks) {
     EXPECT_NE(writeOps.truncate, nullptr);
     EXPECT_NE(writeOps.flush, nullptr);
     EXPECT_NE(writeOps.release, nullptr);
+    EXPECT_NE(writeOps.fsync, nullptr);
+    EXPECT_NE(writeOps.readlink, nullptr);
+    EXPECT_NE(writeOps.symlink, nullptr);
 }
 
 TEST(FuseAdapterTest, mutableCallbacksForwardToMetadataFilesystem) {
@@ -192,6 +195,22 @@ TEST(FuseAdapterTest, mutableCallbacksForwardToMetadataFilesystem) {
     ASSERT_EQ(adapter.utimens("/Docs/b.txt", nullptr, nullptr), 0);
     EXPECT_EQ(adapter.chmod("/Docs/missing", 0600, nullptr), -ENOENT);
     EXPECT_EQ(adapter.rmdir("/Docs"), -ENOTEMPTY);
+
+    // Symlink create, stat, readlink, open (-ELOOP), rename, unlink
+    ASSERT_EQ(adapter.symlink("../target/bin", "/Docs/link"), 0);
+    EXPECT_EQ(adapter.symlink("", "/Docs/bad"), -EINVAL);
+    struct stat lnkSt {};
+    ASSERT_EQ(adapter.getattr("/Docs/link", &lnkSt, nullptr), 0);
+    EXPECT_TRUE(S_ISLNK(lnkSt.st_mode));
+    EXPECT_EQ(lnkSt.st_size, static_cast<off_t>(std::strlen("../target/bin")));
+    char targetBuf[64] = {};
+    ASSERT_EQ(adapter.readlink("/Docs/link", targetBuf, sizeof(targetBuf)), 0);
+    EXPECT_STREQ(targetBuf, "../target/bin");
+    EXPECT_EQ(adapter.open("/Docs/link", &fi), -ELOOP);
+    EXPECT_EQ(adapter.readlink("/Docs/b.txt", targetBuf, sizeof(targetBuf)), -EINVAL);
+    ASSERT_EQ(adapter.rename("/Docs/link", "/Docs/link2", RENAME_NOREPLACE), 0);
+    ASSERT_EQ(adapter.unlink("/Docs/link2"), 0);
+
     ASSERT_EQ(adapter.unlink("/Docs/b.txt"), 0);
     ASSERT_EQ(adapter.rmdir("/Docs"), 0);
 }

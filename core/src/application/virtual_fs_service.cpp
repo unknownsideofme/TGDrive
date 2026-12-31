@@ -30,11 +30,12 @@ NodeAttributes toAttributes(const DirectoryRecord& dir) {
 }
 
 NodeAttributes toAttributes(const FileRecord& file) {
+    const bool isLink = file.symlinkTarget.has_value();
     return NodeAttributes{
         .inode = file.inode,
-        .type = NodeType::File,
-        .sizeBytes = file.sizeBytes,
-        .permissions = file.permissions & 0777U,
+        .type = isLink ? NodeType::Symlink : NodeType::File,
+        .sizeBytes = isLink ? file.symlinkTarget->size() : file.sizeBytes,
+        .permissions = isLink ? 0777U : (file.permissions & 0777U),
         .modifiedAtEpochSec = file.modifiedAtEpochSec,
     };
 }
@@ -147,8 +148,9 @@ Result<VirtualFsService::ResolvedNode> VirtualFsService::resolveNode(
     }
 
     if (const auto file = files_.findChild(parentId.value(), name)) {
+        const NodeType type = file->symlinkTarget.has_value() ? NodeType::Symlink : NodeType::File;
         return Result<ResolvedNode>::ok(ResolvedNode{
-            .type = NodeType::File,
+            .type = type,
             .id = file->id,
             .parentId = parentId.value(),
             .name = file->name,
@@ -157,6 +159,7 @@ Result<VirtualFsService::ResolvedNode> VirtualFsService::resolveNode(
             .sha256 = file->sha256,
             .telegramChatId = file->telegramChatId,
             .telegramMessageId = file->telegramMessageId,
+            .symlinkTarget = file->symlinkTarget,
         });
     }
 
@@ -240,8 +243,11 @@ Result<ByteBuffer> VirtualFsService::readFile(
         if (!node.hasValue()) {
             return Result<ByteBuffer>::fail(node.error());
         }
-        if (node.value().type != NodeType::File) {
+        if (node.value().type == NodeType::Directory) {
             return Result<ByteBuffer>::fail(FsError::IsADirectory);
+        }
+        if (node.value().type == NodeType::Symlink) {
+            return Result<ByteBuffer>::fail(FsError::InvalidPath);
         }
 
         fileId = node.value().id;
@@ -335,6 +341,64 @@ Status VirtualFsService::createDirectory(std::string_view path) {
     return okStatus();
 }
 
+Result<std::string> VirtualFsService::readLink(std::string_view path) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Result<std::string>::fail(normalized.error());
+    }
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) {
+        return Result<std::string>::fail(node.error());
+    }
+    if (node.value().type != NodeType::Symlink || !node.value().symlinkTarget.has_value()) {
+        return Result<std::string>::fail(FsError::InvalidPath);
+    }
+    return Result<std::string>::ok(*node.value().symlinkTarget);
+}
+
+Status VirtualFsService::createSymlink(std::string_view target, std::string_view linkPath) {
+    if (target.empty() || target.size() > 4096 || target.find('\0') != std::string_view::npos) {
+        return Status::fail(FsError::InvalidPath);
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(linkPath);
+    if (!normalized.hasValue()) {
+        return Status::fail(normalized.error());
+    }
+    if (normalized.value() == "/") {
+        return Status::fail(FsError::AlreadyExists);
+    }
+
+    const auto [parentPath, name] = splitParentAndName(normalized.value());
+    const auto parentId = resolveDirectoryId(parentPath);
+    if (!parentId.hasValue()) {
+        return Status::fail(parentId.error());
+    }
+    if (directories_.findChild(parentId.value(), name).has_value() ||
+        files_.findChild(parentId.value(), name).has_value()) {
+        return Status::fail(FsError::AlreadyExists);
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        files_.insert(FileRecord{
+            .id = nextId_(),
+            .inode = inodes_.allocate(),
+            .parentId = parentId.value(),
+            .name = std::string(name),
+            .sizeBytes = target.size(),
+            .remoteStatus = kRemoteStatusLocalSymlink,
+            .createdAtEpochSec = now,
+            .modifiedAtEpochSec = now,
+            .permissions = 0777U,
+            .symlinkTarget = std::string(target),
+        });
+    });
+    return okStatus();
+}
+
 Status VirtualFsService::createFile(std::string_view path) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto normalized = normalizePath(path);
@@ -412,7 +476,7 @@ Status VirtualFsService::rename(
         return Status::fail(FsError::AlreadyExists);
     }
 
-    if (source.value().type == NodeType::File && existingDir.has_value()) {
+    if (source.value().type != NodeType::Directory && existingDir.has_value()) {
         return Status::fail(FsError::IsADirectory);
     }
     if (source.value().type == NodeType::Directory && existingFile.has_value()) {
@@ -462,7 +526,7 @@ Status VirtualFsService::removeFile(std::string_view path) {
     if (!node.hasValue()) {
         return Status::fail(node.error());
     }
-    if (node.value().type != NodeType::File) {
+    if (node.value().type == NodeType::Directory) {
         return Status::fail(FsError::IsADirectory);
     }
 
@@ -513,6 +577,9 @@ Status VirtualFsService::setPermissions(std::string_view path, std::uint32_t per
     const auto node = resolveNode(normalized.value());
     if (!node.hasValue()) return Status::fail(node.error());
 
+    if (node.value().type == NodeType::Symlink) {
+        return okStatus();
+    }
     const std::uint32_t safeMode = permissions & 0777U;
     const std::uint64_t now = clock_();
     runInTransaction_([&] {
@@ -563,8 +630,11 @@ Result<std::size_t> VirtualFsService::writeFile(
     if (!node.hasValue()) {
         return Result<std::size_t>::fail(node.error());
     }
-    if (node.value().type != NodeType::File) {
+    if (node.value().type == NodeType::Directory) {
         return Result<std::size_t>::fail(FsError::IsADirectory);
+    }
+    if (node.value().type == NodeType::Symlink) {
+        return Result<std::size_t>::fail(FsError::InvalidPath);
     }
 
     CachePinGuard pin(cache_, node.value().id);
@@ -610,8 +680,11 @@ Status VirtualFsService::truncateFile(std::string_view path, std::uint64_t newSi
     if (!node.hasValue()) {
         return Status::fail(node.error());
     }
-    if (node.value().type != NodeType::File) {
+    if (node.value().type == NodeType::Directory) {
         return Status::fail(FsError::IsADirectory);
+    }
+    if (node.value().type == NodeType::Symlink) {
+        return Status::fail(FsError::InvalidPath);
     }
 
     CachePinGuard pin(cache_, node.value().id);
@@ -652,8 +725,11 @@ Status VirtualFsService::flushFile(std::string_view path) {
     if (!node.hasValue()) {
         return Status::fail(node.error());
     }
-    if (node.value().type != NodeType::File) {
+    if (node.value().type == NodeType::Directory) {
         return Status::fail(FsError::IsADirectory);
+    }
+    if (node.value().type == NodeType::Symlink) {
+        return okStatus();
     }
     if (!dirtyFiles_.contains(node.value().id) || !staging_->exists(node.value().id)) {
         return okStatus();

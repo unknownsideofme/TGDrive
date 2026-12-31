@@ -58,6 +58,9 @@ public:
     [[nodiscard]] int truncate(const char* path, off_t size, struct fuse_file_info* fi);
     [[nodiscard]] int flush(const char* path, struct fuse_file_info* fi);
     [[nodiscard]] int release(const char* path, struct fuse_file_info* fi);
+    [[nodiscard]] int fsync(const char* path, int datasync, struct fuse_file_info* fi);
+    [[nodiscard]] int readlink(const char* path, char* buf, size_t size);
+    [[nodiscard]] int symlink(const char* target, const char* linkPath);
     [[nodiscard]] int statfs(const char* path, struct statvfs* st) const;
     [[nodiscard]] int access(const char* path, int mask) const;
     [[nodiscard]] int getxattr(const char* path, const char* name, char* value, size_t size) const;

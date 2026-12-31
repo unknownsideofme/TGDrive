@@ -23,6 +23,7 @@ FileRecord readFileRow(const Statement& stmt) {
         .telegramChatId = nullableText(stmt, 9),
         .telegramMessageId = nullableText(stmt, 10),
         .permissions = static_cast<std::uint32_t>(stmt.columnInt64(11)),
+        .symlinkTarget = nullableText(stmt, 12),
     };
 }
 
@@ -33,7 +34,7 @@ SqliteFileRepository::SqliteFileRepository(Database& db) : db_(db) {}
 std::optional<FileRecord> SqliteFileRepository::findById(std::string_view id) const {
     auto stmt = db_.prepare(
         "SELECT id, inode, parent_id, name, size, remote_status, created_at, modified_at, "
-        "sha256, telegram_chat_id, telegram_message_id, permissions "
+        "sha256, telegram_chat_id, telegram_message_id, permissions, symlink_target "
         "FROM files WHERE id = ?1 AND deleted_at IS NULL;"
     );
     stmt.bindText(1, id);
@@ -49,7 +50,7 @@ std::optional<FileRecord> SqliteFileRepository::findChild(
 ) const {
     auto stmt = db_.prepare(
         "SELECT id, inode, parent_id, name, size, remote_status, created_at, modified_at, "
-        "sha256, telegram_chat_id, telegram_message_id, permissions "
+        "sha256, telegram_chat_id, telegram_message_id, permissions, symlink_target "
         "FROM files WHERE parent_id = ?1 AND name = ?2 AND deleted_at IS NULL;"
     );
     stmt.bindText(1, parentId);
@@ -63,7 +64,7 @@ std::optional<FileRecord> SqliteFileRepository::findChild(
 std::vector<FileRecord> SqliteFileRepository::listChildren(std::string_view parentId) const {
     auto stmt = db_.prepare(
         "SELECT id, inode, parent_id, name, size, remote_status, created_at, modified_at, "
-        "sha256, telegram_chat_id, telegram_message_id, permissions "
+        "sha256, telegram_chat_id, telegram_message_id, permissions, symlink_target "
         "FROM files WHERE parent_id = ?1 AND deleted_at IS NULL ORDER BY name ASC;"
     );
     stmt.bindText(1, parentId);
@@ -77,8 +78,8 @@ std::vector<FileRecord> SqliteFileRepository::listChildren(std::string_view pare
 
 void SqliteFileRepository::insert(const FileRecord& record) {
     auto stmt = db_.prepare(
-        "INSERT INTO files (id, inode, parent_id, name, size, remote_status, created_at, modified_at, permissions) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9);"
+        "INSERT INTO files (id, inode, parent_id, name, size, remote_status, created_at, modified_at, permissions, symlink_target) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);"
     );
     stmt.bindText(1, record.id);
     stmt.bindInt64(2, static_cast<std::int64_t>(record.inode.value));
@@ -89,6 +90,11 @@ void SqliteFileRepository::insert(const FileRecord& record) {
     stmt.bindInt64(7, static_cast<std::int64_t>(record.createdAtEpochSec));
     stmt.bindInt64(8, static_cast<std::int64_t>(record.modifiedAtEpochSec));
     stmt.bindInt64(9, static_cast<std::int64_t>(record.permissions & 0777U));
+    if (record.symlinkTarget.has_value()) {
+        stmt.bindText(10, *record.symlinkTarget);
+    } else {
+        stmt.bindNull(10);
+    }
     stmt.execute();
 }
 

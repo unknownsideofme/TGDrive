@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -26,6 +27,10 @@ public:
         std::uint64_t offset,
         std::size_t length
     ) const = 0;
+
+    [[nodiscard]] virtual Result<std::string> readLink(std::string_view /*path*/) const {
+        return Result<std::string>::fail(FsError::InvalidPath);
+    }
 };
 
 class IMutableMetadataFilesystem {
@@ -43,6 +48,13 @@ public:
     [[nodiscard]] virtual Status removeDirectory(std::string_view path) = 0;
     [[nodiscard]] virtual Status setPermissions(std::string_view path, std::uint32_t permissions) = 0;
     [[nodiscard]] virtual Status setModifiedTime(std::string_view path, std::uint64_t modifiedAtEpochSec) = 0;
+
+    [[nodiscard]] virtual Status createSymlink(
+        std::string_view /*target*/,
+        std::string_view /*linkPath*/
+    ) {
+        return Status::fail(FsError::PermissionDenied);
+    }
 };
 
 class IWritableFileContent {
