@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Single-command launcher for TelegramDrive (works both standalone in dist/ and in repo):
+#   ./tgdrive              # Configure once (Keychain + OTP + TG_DRIVE), mount in background, exit 0
+#   ./tgdrive status       # Show mount, service, and SQLite queue/cache summary
+#   ./tgdrive stop         # Unmount and stop background daemons
+#   ./tgdrive reset-creds  # Delete saved Keychain credentials
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+STATE_DIR="${TGDRIVE_STATE_DIR:-${HOME}/.telegram_drive}"
+MOUNT_POINT="${TGDRIVE_MOUNT_POINT:-${HOME}/TelegramDrive}"
+MAX_CACHE_BYTES="${TGDRIVE_MAX_CACHE_BYTES:-536870912}"
+DB_PATH="${STATE_DIR}/metadata.db"
+STAGING_DIR="${STATE_DIR}/staging"
+SOCK_PATH="${STATE_DIR}/telegram_service.sock"
+SESSION_PATH="${STATE_DIR}/telegram.session"
+SVC_PID_FILE="${STATE_DIR}/telegram_service.pid"
+FS_PID_FILE="${STATE_DIR}/telegram_drive.pid"
+SVC_LOG="${STATE_DIR}/telegram_service.log"
+FS_LOG="${STATE_DIR}/telegram_drive.log"
+KEYCHAIN_SERVICE="com.telegramdrive.credentials"
+
+# Auto-detect sibling binaries in distributed bundle; fall back to repo paths
+if [[ -x "${SCRIPT_DIR}/telegram_drive" ]]; then
+    FS_BIN="${TGDRIVE_BIN:-${SCRIPT_DIR}/telegram_drive}"
+else
+    FS_BIN="${TGDRIVE_BIN:-${SCRIPT_DIR}/build/telegram_drive}"
+fi
+
+if [[ -x "${SCRIPT_DIR}/tgdrive-service" ]]; then
+    SVC_CMD=("${SCRIPT_DIR}/tgdrive-service")
+else
+    SVC_CMD=(env "PYTHONPATH=${SCRIPT_DIR}/telegram-service/src" "${SCRIPT_DIR}/telegram-service/.venv/bin/python" -m telegram_service)
+fi
+
+umask 077
+
+is_mounted() {
+    local resolved
+    resolved="$(cd "${MOUNT_POINT}" 2>/dev/null && pwd -P || echo "${MOUNT_POINT}")"
+    mount | grep -qF " on ${resolved} " || mount | grep -qF " on ${MOUNT_POINT} "
+}
+
+pid_alive() {
+    local pid_file="$1"
+    [[ -f "${pid_file}" ]] && kill -0 "$(cat "${pid_file}")" 2>/dev/null
+}
+
+keychain_get() {
+    security find-generic-password -s "${KEYCHAIN_SERVICE}" -a "$1" -w 2>/dev/null || true
+}
+
+keychain_set() {
+    local hex
+    hex="$(printf '%s' "$2" | xxd -p -c 0 | tr -d '\n')"
+    printf 'add-generic-password -U -s %s -a %s -X %s\n' "${KEYCHAIN_SERVICE}" "$1" "${hex}" \
+        | security -i >/dev/null
+}
+
+keychain_del() {
+    security delete-generic-password -s "${KEYCHAIN_SERVICE}" -a "$1" >/dev/null 2>&1 || true
+}
+
+load_or_prompt_credentials() {
+    local api_id="${TG_API_ID:-$(keychain_get TG_API_ID)}"
+    local api_hash="${TG_API_HASH:-$(keychain_get TG_API_HASH)}"
+
+    if [[ -z "${api_id}" ]]; then
+        read -r -p "Telegram API ID (from my.telegram.org): " api_id
+        [[ "${api_id}" =~ ^[0-9]+$ ]] || { echo "Error: TG_API_ID must be numeric." >&2; exit 1; }
+        keychain_set TG_API_ID "${api_id}"
+    fi
+    if [[ -z "${api_hash}" ]]; then
+        read -r -s -p "Telegram API Hash (hidden): " api_hash
+        echo
+        [[ -n "${api_hash}" ]] || { echo "Error: TG_API_HASH cannot be empty." >&2; exit 1; }
+        keychain_set TG_API_HASH "${api_hash}"
+    fi
+
+    export TG_API_ID="${api_id}"
+    export TG_API_HASH="${api_hash}"
+    export TG_SESSION_PATH="${SESSION_PATH}"
+    export TG_SOCKET_PATH="${SOCK_PATH}"
+}
+
+ensure_session_logged_in() {
+    if [[ -f "${SESSION_PATH}" ]]; then
+        return 0
+    fi
+    echo "First-time Telegram sign-in (you won't be asked again)..."
+    "${SVC_CMD[@]}" --login-only
+}
+
+resolve_or_prompt_storage_channel() {
+    local channel="${TG_STORAGE_CHANNEL:-$(keychain_get TG_STORAGE_CHANNEL)}"
+    if [[ -n "${channel}" ]]; then
+        export TG_STORAGE_CHANNEL="${channel}"
+        return 0
+    fi
+
+    echo ""
+    echo "Choose where TelegramDrive should store your files:"
+    echo "  1) Default — auto-find or create a private channel named \"TG_DRIVE\" (recommended)"
+    echo "  2) Custom group or channel ID"
+    read -r -p "Select option [1/2] (default: 1): " choice
+    choice="${choice:-1}"
+
+    case "${choice}" in
+        1)
+            channel="$("${SVC_CMD[@]}" --ensure-tg-drive)"
+            ;;
+        2)
+            echo ""
+            echo "How to find your group/channel ID:"
+            echo "  - Telegram Web: open https://web.telegram.org, select the group/channel,"
+            echo "    and copy the number after \"#\" in the URL (e.g. -5389117326 or -1001234567890)."
+            echo "  - Desktop/Mobile (private channels & supergroups): right-click a message -> Copy Link."
+            echo "    From https://t.me/c/1234567890/5, prepend -100 -> -1001234567890."
+            echo ""
+            read -r -p "Enter group/channel ID: " channel
+            ;;
+        *)
+            echo "Error: invalid selection '${choice}'. Enter 1 or 2." >&2
+            exit 1
+            ;;
+    esac
+
+    [[ "${channel}" =~ ^-?[0-9]+$ || "${channel}" =~ ^@?[A-Za-z0-9_]+$ ]] || {
+        echo "Error: invalid group/channel ID '${channel}'." >&2
+        exit 1
+    }
+    keychain_set TG_STORAGE_CHANNEL "${channel}"
+    export TG_STORAGE_CHANNEL="${channel}"
+}
+
+start_telegram_service() {
+    if [[ -S "${SOCK_PATH}" ]]; then
+        if pid_alive "${SVC_PID_FILE}"; then
+            return 0
+        fi
+        # Check if an already-running manual service is accepting connections
+        if lsof "${SOCK_PATH}" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+
+    nohup "${SVC_CMD[@]}" --serve </dev/null >>"${SVC_LOG}" 2>&1 &
+    echo $! > "${SVC_PID_FILE}"
+
+    for _ in $(seq 1 75); do
+        if [[ -S "${SOCK_PATH}" ]]; then
+            return 0
+        fi
+        if ! pid_alive "${SVC_PID_FILE}"; then
+            echo "Error: tgdrive-service exited early. Check ${SVC_LOG}" >&2
+            exit 1
+        fi
+        sleep 0.2
+    done
+    echo "Error: tgdrive-service socket did not appear in time. Check ${SVC_LOG}" >&2
+    exit 1
+}
+
+start_mount() {
+    if is_mounted; then
+        return 0
+    fi
+    mkdir -p "${MOUNT_POINT}"
+
+    nohup "${FS_BIN}" \
+        --db "${DB_PATH}" \
+        --staging "${STAGING_DIR}" \
+        --socket "${SOCK_PATH}" \
+        --max-cache-bytes "${MAX_CACHE_BYTES}" \
+        -f -o backend=fskit,local,volname=TelegramDrive \
+        "${MOUNT_POINT}" </dev/null >>"${FS_LOG}" 2>&1 &
+    echo $! > "${FS_PID_FILE}"
+
+    for _ in $(seq 1 75); do
+        if is_mounted; then
+            return 0
+        fi
+        if ! pid_alive "${FS_PID_FILE}"; then
+            echo "Error: telegram_drive exited early. Check ${FS_LOG}" >&2
+            exit 1
+        fi
+        sleep 0.2
+    done
+    echo "Error: mount timed out. Check ${FS_LOG}" >&2
+    exit 1
+}
+
+cmd_start() {
+    mkdir -p -m 700 "${STATE_DIR}"
+    if [[ ! -x "${FS_BIN}" ]]; then
+        echo "Error: ${FS_BIN} not found." >&2
+        exit 1
+    fi
+    if [[ ! -x "${SVC_CMD[0]}" ]] && [[ "${SVC_CMD[0]}" != "env" ]]; then
+        echo "Error: ${SVC_CMD[0]} not found." >&2
+        exit 1
+    fi
+
+    if is_mounted && [[ -S "${SOCK_PATH}" ]]; then
+        echo "TelegramDrive is already mounted at ${MOUNT_POINT}"
+        return 0
+    fi
+
+    load_or_prompt_credentials
+    ensure_session_logged_in
+    resolve_or_prompt_storage_channel
+    start_telegram_service
+    start_mount
+    echo "Mounted TelegramDrive at ${MOUNT_POINT} (running in background; eject in Finder or run ./tgdrive stop)."
+}
+
+cmd_stop() {
+    if is_mounted; then
+        umount "${MOUNT_POINT}" 2>/dev/null || diskutil unmount force "${MOUNT_POINT}"
+        echo "Unmounted ${MOUNT_POINT}"
+    fi
+    if pid_alive "${FS_PID_FILE}"; then
+        kill "$(cat "${FS_PID_FILE}")" 2>/dev/null || true
+    fi
+    rm -f "${FS_PID_FILE}"
+    if pid_alive "${SVC_PID_FILE}"; then
+        kill "$(cat "${SVC_PID_FILE}")" 2>/dev/null || true
+        echo "Stopped tgdrive-service"
+    fi
+    rm -f "${SVC_PID_FILE}"
+}
+
+cmd_status() {
+    if is_mounted; then
+        echo "Mount:   MOUNTED (${MOUNT_POINT})"
+    else
+        echo "Mount:   STOPPED"
+    fi
+    if [[ -S "${SOCK_PATH}" ]]; then
+        echo "Service: RUNNING (${SOCK_PATH})"
+    else
+        echo "Service: STOPPED"
+    fi
+    if [[ -f "${DB_PATH}" ]]; then
+        sqlite3 -header -column "${DB_PATH}" \
+            "SELECT
+                COUNT(*) AS total,
+                COALESCE(SUM(remote_status = 'UPLOADED'), 0) AS uploaded,
+                COALESCE(SUM(remote_status = 'QUEUED'), 0) AS queued,
+                COALESCE(SUM(remote_status = 'FAILED'), 0) AS failed
+             FROM files WHERE deleted_at IS NULL;"
+    fi
+}
+
+cmd_reset_creds() {
+    keychain_del TG_API_ID
+    keychain_del TG_API_HASH
+    keychain_del TG_STORAGE_CHANNEL
+    echo "Cleared saved TelegramDrive credentials from macOS Keychain."
+}
+
+case "${1:-start}" in
+    start) cmd_start ;;
+    stop) cmd_stop ;;
+    status) cmd_status ;;
+    reset-creds) cmd_reset_creds ;;
+    *)
+        echo "Usage: ./tgdrive [start|stop|status|reset-creds]" >&2
+        exit 2
+        ;;
+esac

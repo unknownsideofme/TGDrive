@@ -16,3 +16,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .coverage
+dist/
+build-pyinstaller/
+*.spec
