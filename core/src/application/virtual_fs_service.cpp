@@ -1,0 +1,418 @@
+#include "telegram_drive/application/virtual_fs_service.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <random>
+#include <sstream>
+#include <iomanip>
+
+#include "telegram_drive/domain/path.hpp"
+
+namespace tgdrive {
+
+namespace {
+
+constexpr const char* kRootId = "root";
+constexpr std::uint32_t kDirPermissions = 0755U;
+constexpr std::uint32_t kFilePermissions = 0644U;
+constexpr const char* kRemoteStatusLocalOnly = "LOCAL_ONLY";
+
+NodeAttributes toAttributes(const DirectoryRecord& dir) {
+    return NodeAttributes{
+        .inode = dir.inode,
+        .type = NodeType::Directory,
+        .sizeBytes = 0,
+        .permissions = kDirPermissions,
+        .modifiedAtEpochSec = dir.modifiedAtEpochSec,
+    };
+}
+
+NodeAttributes toAttributes(const FileRecord& file) {
+    return NodeAttributes{
+        .inode = file.inode,
+        .type = NodeType::File,
+        .sizeBytes = file.sizeBytes,
+        .permissions = kFilePermissions,
+        .modifiedAtEpochSec = file.modifiedAtEpochSec,
+    };
+}
+
+}  // namespace
+
+VirtualFsService::VirtualFsService(
+    IDirectoryRepository& directories,
+    IFileRepository& files,
+    IInodeAllocator& inodes,
+    TransactionFn runInTransaction,
+    ClockFn clock,
+    IdGeneratorFn nextId
+)
+    : directories_(directories),
+      files_(files),
+      inodes_(inodes),
+      runInTransaction_(std::move(runInTransaction)),
+      clock_(std::move(clock)),
+      nextId_(std::move(nextId)) {}
+
+void VirtualFsService::defaultTransaction(const std::function<void()>& fn) {
+    fn();
+}
+
+std::uint64_t VirtualFsService::defaultClock() {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(now).count()
+    );
+}
+
+std::string VirtualFsService::defaultIdGenerator() {
+    static std::atomic<std::uint64_t> counter{0};
+    thread_local std::mt19937_64 rng(std::random_device{}());
+
+    std::ostringstream out;
+    out << std::hex << std::setfill('0') << std::setw(16) << rng() << '-'
+        << std::setw(8) << ++counter;
+    return out.str();
+}
+
+Result<std::string> VirtualFsService::resolveDirectoryId(std::string_view normalizedPath) const {
+    if (normalizedPath == "/") {
+        return Result<std::string>::ok(kRootId);
+    }
+
+    std::string currentId = kRootId;
+    std::size_t pos = 1;
+    while (pos < normalizedPath.size()) {
+        const std::size_t slash = normalizedPath.find('/', pos);
+        const std::string_view segment = normalizedPath.substr(pos, slash - pos);
+
+        const auto childDir = directories_.findChild(currentId, segment);
+        if (!childDir.has_value()) {
+            if (files_.findChild(currentId, segment).has_value()) {
+                return Result<std::string>::fail(FsError::NotADirectory);
+            }
+            return Result<std::string>::fail(FsError::NotFound);
+        }
+
+        currentId = childDir->id;
+        pos = (slash == std::string_view::npos) ? normalizedPath.size() : slash + 1;
+    }
+
+    return Result<std::string>::ok(std::move(currentId));
+}
+
+Result<VirtualFsService::ResolvedNode> VirtualFsService::resolveNode(
+    std::string_view normalizedPath
+) const {
+    if (normalizedPath == "/") {
+        const auto root = directories_.findById(kRootId);
+        if (!root.has_value()) {
+            return Result<ResolvedNode>::fail(FsError::IoError);
+        }
+        return Result<ResolvedNode>::ok(ResolvedNode{
+            .type = NodeType::Directory,
+            .id = root->id,
+            .parentId = "",
+            .name = root->name,
+            .attributes = toAttributes(*root),
+        });
+    }
+
+    const auto [parentPath, name] = splitParentAndName(normalizedPath);
+    const auto parentId = resolveDirectoryId(parentPath);
+    if (!parentId.hasValue()) {
+        return Result<ResolvedNode>::fail(parentId.error());
+    }
+
+    if (const auto dir = directories_.findChild(parentId.value(), name)) {
+        return Result<ResolvedNode>::ok(ResolvedNode{
+            .type = NodeType::Directory,
+            .id = dir->id,
+            .parentId = parentId.value(),
+            .name = dir->name,
+            .attributes = toAttributes(*dir),
+        });
+    }
+
+    if (const auto file = files_.findChild(parentId.value(), name)) {
+        return Result<ResolvedNode>::ok(ResolvedNode{
+            .type = NodeType::File,
+            .id = file->id,
+            .parentId = parentId.value(),
+            .name = file->name,
+            .attributes = toAttributes(*file),
+        });
+    }
+
+    return Result<ResolvedNode>::fail(FsError::NotFound);
+}
+
+bool VirtualFsService::isDescendantOrSelf(
+    std::string_view ancestorId,
+    std::string_view candidateDirId
+) const {
+    std::string current(candidateDirId);
+    while (true) {
+        if (current == ancestorId) {
+            return true;
+        }
+        const auto dir = directories_.findById(current);
+        if (!dir.has_value() || !dir->parentId.has_value()) {
+            return false;
+        }
+        current = *dir->parentId;
+    }
+}
+
+Result<NodeAttributes> VirtualFsService::getAttributes(std::string_view path) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Result<NodeAttributes>::fail(normalized.error());
+    }
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) {
+        return Result<NodeAttributes>::fail(node.error());
+    }
+    return Result<NodeAttributes>::ok(node.value().attributes);
+}
+
+Result<std::vector<DirEntry>> VirtualFsService::readDirectory(std::string_view path) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Result<std::vector<DirEntry>>::fail(normalized.error());
+    }
+
+    const auto dirId = resolveDirectoryId(normalized.value());
+    if (!dirId.hasValue()) {
+        return Result<std::vector<DirEntry>>::fail(dirId.error());
+    }
+
+    const auto childDirs = directories_.listChildren(dirId.value());
+    const auto childFiles = files_.listChildren(dirId.value());
+
+    std::vector<DirEntry> entries;
+    entries.reserve(childDirs.size() + childFiles.size());
+    for (const auto& dir : childDirs) {
+        entries.push_back(DirEntry{dir.name, toAttributes(dir)});
+    }
+    for (const auto& file : childFiles) {
+        entries.push_back(DirEntry{file.name, toAttributes(file)});
+    }
+    return Result<std::vector<DirEntry>>::ok(std::move(entries));
+}
+
+Result<ByteBuffer> VirtualFsService::readFile(
+    std::string_view path,
+    std::uint64_t /*offset*/,
+    std::size_t /*length*/
+) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Result<ByteBuffer>::fail(normalized.error());
+    }
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) {
+        return Result<ByteBuffer>::fail(node.error());
+    }
+    if (node.value().type != NodeType::File) {
+        return Result<ByteBuffer>::fail(FsError::IsADirectory);
+    }
+    // File contents arrive in Milestones 3–5 (Telegram + lazy download cache).
+    return Result<ByteBuffer>::ok({});
+}
+
+Status VirtualFsService::createDirectory(std::string_view path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Status::fail(normalized.error());
+    }
+    if (normalized.value() == "/") {
+        return Status::fail(FsError::AlreadyExists);
+    }
+
+    const auto [parentPath, name] = splitParentAndName(normalized.value());
+    const auto parentId = resolveDirectoryId(parentPath);
+    if (!parentId.hasValue()) {
+        return Status::fail(parentId.error());
+    }
+
+    if (directories_.findChild(parentId.value(), name).has_value() ||
+        files_.findChild(parentId.value(), name).has_value()) {
+        return Status::fail(FsError::AlreadyExists);
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        directories_.insert(DirectoryRecord{
+            .id = nextId_(),
+            .inode = inodes_.allocate(),
+            .parentId = parentId.value(),
+            .name = std::string(name),
+            .createdAtEpochSec = now,
+            .modifiedAtEpochSec = now,
+        });
+    });
+    return okStatus();
+}
+
+Status VirtualFsService::createFile(std::string_view path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Status::fail(normalized.error());
+    }
+    if (normalized.value() == "/") {
+        return Status::fail(FsError::AlreadyExists);
+    }
+
+    const auto [parentPath, name] = splitParentAndName(normalized.value());
+    const auto parentId = resolveDirectoryId(parentPath);
+    if (!parentId.hasValue()) {
+        return Status::fail(parentId.error());
+    }
+
+    if (directories_.findChild(parentId.value(), name).has_value() ||
+        files_.findChild(parentId.value(), name).has_value()) {
+        return Status::fail(FsError::AlreadyExists);
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        files_.insert(FileRecord{
+            .id = nextId_(),
+            .inode = inodes_.allocate(),
+            .parentId = parentId.value(),
+            .name = std::string(name),
+            .sizeBytes = 0,
+            .remoteStatus = kRemoteStatusLocalOnly,
+            .createdAtEpochSec = now,
+            .modifiedAtEpochSec = now,
+        });
+    });
+    return okStatus();
+}
+
+Status VirtualFsService::rename(
+    std::string_view fromPath,
+    std::string_view toPath,
+    bool replaceExisting
+) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normFrom = normalizePath(fromPath);
+    const auto normTo = normalizePath(toPath);
+    if (!normFrom.hasValue()) return Status::fail(normFrom.error());
+    if (!normTo.hasValue()) return Status::fail(normTo.error());
+    if (normFrom.value() == "/" || normTo.value() == "/") {
+        return Status::fail(FsError::PermissionDenied);
+    }
+    if (normFrom.value() == normTo.value()) {
+        return okStatus();
+    }
+
+    const auto source = resolveNode(normFrom.value());
+    if (!source.hasValue()) {
+        return Status::fail(source.error());
+    }
+
+    const auto [destParentPath, destName] = splitParentAndName(normTo.value());
+    const auto destParentId = resolveDirectoryId(destParentPath);
+    if (!destParentId.hasValue()) {
+        return Status::fail(destParentId.error());
+    }
+
+    if (source.value().type == NodeType::Directory &&
+        isDescendantOrSelf(source.value().id, destParentId.value())) {
+        return Status::fail(FsError::InvalidPath);
+    }
+
+    const auto existingDir = directories_.findChild(destParentId.value(), destName);
+    const auto existingFile = files_.findChild(destParentId.value(), destName);
+
+    if (!replaceExisting && (existingDir.has_value() || existingFile.has_value())) {
+        return Status::fail(FsError::AlreadyExists);
+    }
+
+    if (source.value().type == NodeType::File && existingDir.has_value()) {
+        return Status::fail(FsError::IsADirectory);
+    }
+    if (source.value().type == NodeType::Directory && existingFile.has_value()) {
+        return Status::fail(FsError::NotADirectory);
+    }
+    if (source.value().type == NodeType::Directory && existingDir.has_value()) {
+        if (!directories_.listChildren(existingDir->id).empty() ||
+            !files_.listChildren(existingDir->id).empty()) {
+            return Status::fail(FsError::DirectoryNotEmpty);
+        }
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] {
+        if (existingDir.has_value()) {
+            directories_.softDelete(existingDir->id, now);
+        }
+        if (existingFile.has_value()) {
+            files_.softDelete(existingFile->id, now);
+        }
+        if (source.value().type == NodeType::Directory) {
+            directories_.move(source.value().id, destParentId.value(), destName, now);
+        } else {
+            files_.move(source.value().id, destParentId.value(), destName, now);
+        }
+    });
+    return okStatus();
+}
+
+Status VirtualFsService::removeFile(std::string_view path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Status::fail(normalized.error());
+    }
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) {
+        return Status::fail(node.error());
+    }
+    if (node.value().type != NodeType::File) {
+        return Status::fail(FsError::IsADirectory);
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] { files_.softDelete(node.value().id, now); });
+    return okStatus();
+}
+
+Status VirtualFsService::removeDirectory(std::string_view path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto normalized = normalizePath(path);
+    if (!normalized.hasValue()) {
+        return Status::fail(normalized.error());
+    }
+    if (normalized.value() == "/") {
+        return Status::fail(FsError::PermissionDenied);
+    }
+
+    const auto node = resolveNode(normalized.value());
+    if (!node.hasValue()) {
+        return Status::fail(node.error());
+    }
+    if (node.value().type != NodeType::Directory) {
+        return Status::fail(FsError::NotADirectory);
+    }
+    if (!directories_.listChildren(node.value().id).empty() ||
+        !files_.listChildren(node.value().id).empty()) {
+        return Status::fail(FsError::DirectoryNotEmpty);
+    }
+
+    const std::uint64_t now = clock_();
+    runInTransaction_([&] { directories_.softDelete(node.value().id, now); });
+    return okStatus();
+}
+
+}  // namespace tgdrive

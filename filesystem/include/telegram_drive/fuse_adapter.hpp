@@ -20,7 +20,10 @@ namespace tgdrive {
 
 class FuseAdapter {
 public:
-    explicit FuseAdapter(const IReadOnlyFilesystem& filesystem);
+    explicit FuseAdapter(
+        const IReadOnlyFilesystem& readFs,
+        IMutableMetadataFilesystem* mutableFs = nullptr
+    );
 
     [[nodiscard]] static int toErrno(FsError error) noexcept;
     static void fillStat(const NodeAttributes& attrs, struct stat& st) noexcept;
@@ -44,10 +47,29 @@ public:
     ) const;
     [[nodiscard]] int statfs(const char* path, struct statvfs* st) const;
 
-    [[nodiscard]] static fuse_operations makeOperations() noexcept;
+    [[nodiscard]] int mkdir(const char* path, mode_t mode);
+    [[nodiscard]] int create(const char* path, mode_t mode, struct fuse_file_info* fi);
+    [[nodiscard]] int rename(const char* from, const char* to, unsigned int flags);
+    [[nodiscard]] int unlink(const char* path);
+    [[nodiscard]] int rmdir(const char* path);
+    [[nodiscard]] int chmod(const char* path, mode_t mode, struct fuse_file_info* fi);
+    [[nodiscard]] int chown(
+        const char* path,
+        uid_t uid,
+        gid_t gid,
+        struct fuse_file_info* fi
+    );
+    [[nodiscard]] int utimens(
+        const char* path,
+        const struct timespec tv[2],
+        struct fuse_file_info* fi
+    );
+
+    [[nodiscard]] static fuse_operations makeOperations(bool enableMetadataMutations = false) noexcept;
 
 private:
-    const IReadOnlyFilesystem& filesystem_;
+    const IReadOnlyFilesystem& readFs_;
+    IMutableMetadataFilesystem* mutableFs_;
 };
 
 }  // namespace tgdrive

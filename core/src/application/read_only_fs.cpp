@@ -3,57 +3,14 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "telegram_drive/domain/path.hpp"
+
 namespace tgdrive {
 
 namespace {
 
 constexpr std::uint32_t kReadOnlyDirMode = 0555U;
 constexpr std::uint32_t kReadOnlyFileMode = 0444U;
-
-Result<std::string> normalizePath(std::string_view raw) {
-    if (raw.empty() || raw.front() != '/') {
-        return Result<std::string>::fail(FsError::InvalidPath);
-    }
-    if (raw.find('\0') != std::string_view::npos) {
-        return Result<std::string>::fail(FsError::InvalidPath);
-    }
-
-    std::string normalized;
-    normalized.reserve(raw.size());
-
-    std::size_t pos = 0;
-    while (pos < raw.size()) {
-        while (pos < raw.size() && raw[pos] == '/') {
-            ++pos;
-        }
-        if (pos == raw.size()) {
-            break;
-        }
-
-        const std::size_t end = raw.find('/', pos);
-        const std::string_view segment = raw.substr(pos, end - pos);
-        if (segment == "." || segment == "..") {
-            return Result<std::string>::fail(FsError::InvalidPath);
-        }
-
-        normalized.push_back('/');
-        normalized.append(segment);
-        pos = (end == std::string_view::npos) ? raw.size() : end;
-    }
-
-    if (normalized.empty()) {
-        normalized.push_back('/');
-    }
-    return Result<std::string>::ok(std::move(normalized));
-}
-
-std::pair<std::string_view, std::string_view> splitParentAndName(std::string_view path) {
-    const std::size_t slash = path.rfind('/');
-    if (slash == 0) {
-        return {"/", path.substr(1)};
-    }
-    return {path.substr(0, slash), path.substr(slash + 1)};
-}
 
 std::string requireValidPath(std::string_view path) {
     const auto normalized = normalizePath(path);

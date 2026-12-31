@@ -7,7 +7,13 @@
 #include <vector>
 
 #include "telegram_drive/application/read_only_fs.hpp"
+#include "telegram_drive/application/virtual_fs_service.hpp"
 #include "telegram_drive/fuse_adapter.hpp"
+#include "telegram_drive/metadata/database.hpp"
+#include "telegram_drive/metadata/directory_repository.hpp"
+#include "telegram_drive/metadata/file_repository.hpp"
+#include "telegram_drive/metadata/inode_manager.hpp"
+#include "telegram_drive/metadata/schema.hpp"
 
 namespace {
 
@@ -37,8 +43,11 @@ TEST(FuseAdapterTest, mapsDomainErrorsToNegatedErrno) {
     EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::NotFound), -ENOENT);
     EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::NotADirectory), -ENOTDIR);
     EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::IsADirectory), -EISDIR);
+    EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::AlreadyExists), -EEXIST);
+    EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::DirectoryNotEmpty), -ENOTEMPTY);
     EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::InvalidPath), -EINVAL);
     EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::PermissionDenied), -EACCES);
+    EXPECT_EQ(tgdrive::FuseAdapter::toErrno(tgdrive::FsError::IoError), -EIO);
 }
 
 TEST(FuseAdapterTest, getattrPopulatesStatForFileAndDirectory) {
@@ -79,7 +88,7 @@ TEST(FuseAdapterTest, readdirEmitsDotDotDotAndChildren) {
     EXPECT_TRUE(S_ISDIR(entries[3].mode));
 }
 
-TEST(FuseAdapterTest, openRejectsWriteFlagsAndDirectories) {
+TEST(FuseAdapterTest, openRejectsWriteFlagsAndDirectoriesInReadOnlyMode) {
     tgdrive::ReadOnlyFs fs;
     fs.addFile("/a.txt", "data");
     fs.addDirectory("/dir");
@@ -115,17 +124,66 @@ TEST(FuseAdapterTest, readCopiesRequestedSliceAndRejectsNegativeOffset) {
     EXPECT_EQ(adapter.read("/missing", buffer, 4, 0, nullptr), -ENOENT);
 }
 
-TEST(FuseAdapterTest, makeOperationsRegistersReadOnlyCallbacksOnly) {
-    const fuse_operations ops = tgdrive::FuseAdapter::makeOperations();
-    EXPECT_NE(ops.getattr, nullptr);
-    EXPECT_NE(ops.readdir, nullptr);
-    EXPECT_NE(ops.open, nullptr);
-    EXPECT_NE(ops.read, nullptr);
-    EXPECT_NE(ops.statfs, nullptr);
-    EXPECT_EQ(ops.write, nullptr);
-    EXPECT_EQ(ops.create, nullptr);
-    EXPECT_EQ(ops.mkdir, nullptr);
-    EXPECT_EQ(ops.unlink, nullptr);
+TEST(FuseAdapterTest, makeOperationsSeparatesReadOnlyAndMutableCallbacks) {
+    const fuse_operations roOps = tgdrive::FuseAdapter::makeOperations(false);
+    EXPECT_NE(roOps.getattr, nullptr);
+    EXPECT_NE(roOps.readdir, nullptr);
+    EXPECT_NE(roOps.open, nullptr);
+    EXPECT_NE(roOps.read, nullptr);
+    EXPECT_NE(roOps.statfs, nullptr);
+    EXPECT_EQ(roOps.mkdir, nullptr);
+    EXPECT_EQ(roOps.create, nullptr);
+    EXPECT_EQ(roOps.rename, nullptr);
+    EXPECT_EQ(roOps.unlink, nullptr);
+    EXPECT_EQ(roOps.rmdir, nullptr);
+    EXPECT_EQ(roOps.write, nullptr);
+
+    const fuse_operations rwOps = tgdrive::FuseAdapter::makeOperations(true);
+    EXPECT_NE(rwOps.mkdir, nullptr);
+    EXPECT_NE(rwOps.create, nullptr);
+    EXPECT_NE(rwOps.rename, nullptr);
+    EXPECT_NE(rwOps.unlink, nullptr);
+    EXPECT_NE(rwOps.rmdir, nullptr);
+    EXPECT_NE(rwOps.chmod, nullptr);
+    EXPECT_NE(rwOps.chown, nullptr);
+    EXPECT_NE(rwOps.utimens, nullptr);
+    EXPECT_EQ(rwOps.write, nullptr);
+}
+
+TEST(FuseAdapterTest, mutableCallbacksForwardToMetadataFilesystem) {
+    tgdrive::metadata::Database db(":memory:");
+    tgdrive::metadata::migrateSchema(db, 1700000000);
+    tgdrive::metadata::SqliteDirectoryRepository dirs(db);
+    tgdrive::metadata::SqliteFileRepository files(db);
+    tgdrive::metadata::SqliteInodeManager inodes(db);
+    tgdrive::VirtualFsService service(
+        dirs,
+        files,
+        inodes,
+        [&](const std::function<void()>& fn) { db.inTransaction(fn); }
+    );
+    tgdrive::FuseAdapter adapter(service, &service);
+
+    struct statvfs vfs {};
+    ASSERT_EQ(adapter.statfs("/", &vfs), 0);
+    EXPECT_EQ(vfs.f_flag & ST_RDONLY, 0UL);
+
+    ASSERT_EQ(adapter.mkdir("/Docs", 0755), 0);
+    struct fuse_file_info fi {};
+    ASSERT_EQ(adapter.create("/Docs/a.txt", 0644, &fi), 0);
+    EXPECT_EQ(adapter.rename("/Docs/a.txt", "/Docs/b.txt", 1), -EINVAL);
+    EXPECT_EQ(adapter.rename("/Docs/a.txt", "/Docs/b.txt", RENAME_EXCHANGE), -EINVAL);
+    ASSERT_EQ(adapter.rename("/Docs/a.txt", "/Docs/b.txt", RENAME_NOREPLACE), 0);
+    ASSERT_EQ(adapter.create("/Docs/c.txt", 0644, &fi), 0);
+    EXPECT_EQ(adapter.rename("/Docs/c.txt", "/Docs/b.txt", RENAME_NOREPLACE), -EEXIST);
+    ASSERT_EQ(adapter.unlink("/Docs/c.txt"), 0);
+    ASSERT_EQ(adapter.chmod("/Docs/b.txt", 0600, nullptr), 0);
+    ASSERT_EQ(adapter.chown("/Docs/b.txt", 501, 20, nullptr), 0);
+    ASSERT_EQ(adapter.utimens("/Docs/b.txt", nullptr, nullptr), 0);
+    EXPECT_EQ(adapter.chmod("/Docs/missing", 0600, nullptr), -ENOENT);
+    EXPECT_EQ(adapter.rmdir("/Docs"), -ENOTEMPTY);
+    ASSERT_EQ(adapter.unlink("/Docs/b.txt"), 0);
+    ASSERT_EQ(adapter.rmdir("/Docs"), 0);
 }
 
 }  // namespace

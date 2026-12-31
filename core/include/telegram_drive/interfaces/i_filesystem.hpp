@@ -28,4 +28,19 @@ public:
     ) const = 0;
 };
 
+class IMutableMetadataFilesystem {
+public:
+    virtual ~IMutableMetadataFilesystem() = default;
+
+    [[nodiscard]] virtual Status createDirectory(std::string_view path) = 0;
+    [[nodiscard]] virtual Status createFile(std::string_view path) = 0;
+    [[nodiscard]] virtual Status rename(
+        std::string_view fromPath,
+        std::string_view toPath,
+        bool replaceExisting = true
+    ) = 0;
+    [[nodiscard]] virtual Status removeFile(std::string_view path) = 0;
+    [[nodiscard]] virtual Status removeDirectory(std::string_view path) = 0;
+};
+
 }  // namespace tgdrive

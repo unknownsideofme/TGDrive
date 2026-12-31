@@ -16,6 +16,13 @@ FuseAdapter* activeAdapter() noexcept {
     return ctx != nullptr ? static_cast<FuseAdapter*>(ctx->private_data) : nullptr;
 }
 
+void* cbInit(struct fuse_conn_info* /*conn*/, struct fuse_config* cfg) {
+    if (cfg != nullptr) {
+        cfg->use_ino = 1;
+    }
+    return activeAdapter();
+}
+
 int cbGetattr(const char* path, struct stat* st, struct fuse_file_info* fi) {
     auto* adapter = activeAdapter();
     return adapter != nullptr ? adapter->getattr(path, st, fi) : -EIO;
@@ -48,9 +55,53 @@ int cbStatfs(const char* path, struct statvfs* st) {
     return adapter != nullptr ? adapter->statfs(path, st) : -EIO;
 }
 
+int cbMkdir(const char* path, mode_t mode) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->mkdir(path, mode) : -EIO;
+}
+
+int cbCreate(const char* path, mode_t mode, struct fuse_file_info* fi) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->create(path, mode, fi) : -EIO;
+}
+
+int cbRename(const char* from, const char* to, unsigned int flags) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->rename(from, to, flags) : -EIO;
+}
+
+int cbUnlink(const char* path) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->unlink(path) : -EIO;
+}
+
+int cbRmdir(const char* path) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->rmdir(path) : -EIO;
+}
+
+int cbChmod(const char* path, mode_t mode, struct fuse_file_info* fi) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->chmod(path, mode, fi) : -EIO;
+}
+
+int cbChown(const char* path, uid_t uid, gid_t gid, struct fuse_file_info* fi) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->chown(path, uid, gid, fi) : -EIO;
+}
+
+int cbUtimens(const char* path, const struct timespec tv[2], struct fuse_file_info* fi) {
+    auto* adapter = activeAdapter();
+    return adapter != nullptr ? adapter->utimens(path, tv, fi) : -EIO;
+}
+
 }  // namespace
 
-FuseAdapter::FuseAdapter(const IReadOnlyFilesystem& filesystem) : filesystem_(filesystem) {}
+FuseAdapter::FuseAdapter(
+    const IReadOnlyFilesystem& readFs,
+    IMutableMetadataFilesystem* mutableFs
+)
+    : readFs_(readFs), mutableFs_(mutableFs) {}
 
 int FuseAdapter::toErrno(FsError error) noexcept {
     switch (error) {
@@ -60,10 +111,16 @@ int FuseAdapter::toErrno(FsError error) noexcept {
             return -ENOTDIR;
         case FsError::IsADirectory:
             return -EISDIR;
+        case FsError::AlreadyExists:
+            return -EEXIST;
+        case FsError::DirectoryNotEmpty:
+            return -ENOTEMPTY;
         case FsError::InvalidPath:
             return -EINVAL;
         case FsError::PermissionDenied:
             return -EACCES;
+        case FsError::IoError:
+            return -EIO;
     }
     return -EIO;
 }
@@ -84,14 +141,10 @@ void FuseAdapter::fillStat(const NodeAttributes& attrs, struct stat& st) noexcep
 }
 
 int FuseAdapter::getattr(const char* path, struct stat* st, struct fuse_file_info* /*fi*/) const {
-    if (path == nullptr || st == nullptr) {
-        return -EINVAL;
-    }
+    if (path == nullptr || st == nullptr) return -EINVAL;
 
-    const auto result = filesystem_.getAttributes(path);
-    if (!result.hasValue()) {
-        return toErrno(result.error());
-    }
+    const auto result = readFs_.getAttributes(path);
+    if (!result.hasValue()) return toErrno(result.error());
 
     fillStat(result.value(), *st);
     return 0;
@@ -105,48 +158,32 @@ int FuseAdapter::readdir(
     struct fuse_file_info* /*fi*/,
     enum fuse_readdir_flags /*flags*/
 ) const {
-    if (path == nullptr || filler == nullptr) {
-        return -EINVAL;
-    }
+    if (path == nullptr || filler == nullptr) return -EINVAL;
 
-    const auto entries = filesystem_.readDirectory(path);
-    if (!entries.hasValue()) {
-        return toErrno(entries.error());
-    }
+    const auto entries = readFs_.readDirectory(path);
+    if (!entries.hasValue()) return toErrno(entries.error());
 
-    if (filler(buf, ".", nullptr, 0, FUSE_FILL_DIR_DEFAULTS) != 0) {
-        return -ENOMEM;
-    }
-    if (filler(buf, "..", nullptr, 0, FUSE_FILL_DIR_DEFAULTS) != 0) {
-        return -ENOMEM;
-    }
+    if (filler(buf, ".", nullptr, 0, FUSE_FILL_DIR_DEFAULTS) != 0) return -ENOMEM;
+    if (filler(buf, "..", nullptr, 0, FUSE_FILL_DIR_DEFAULTS) != 0) return -ENOMEM;
 
     for (const DirEntry& entry : entries.value()) {
         struct stat st {};
         fillStat(entry.attributes, st);
-        if (filler(buf, entry.name.c_str(), &st, 0, FUSE_FILL_DIR_DEFAULTS) != 0) {
-            return -ENOMEM;
-        }
+        if (filler(buf, entry.name.c_str(), &st, 0, FUSE_FILL_DIR_DEFAULTS) != 0) return -ENOMEM;
     }
     return 0;
 }
 
 int FuseAdapter::open(const char* path, struct fuse_file_info* fi) const {
-    if (path == nullptr || fi == nullptr) {
-        return -EINVAL;
-    }
+    if (path == nullptr || fi == nullptr) return -EINVAL;
 
-    if ((fi->flags & O_ACCMODE) != O_RDONLY) {
+    if (mutableFs_ == nullptr && (fi->flags & O_ACCMODE) != O_RDONLY) {
         return -EACCES;
     }
 
-    const auto attrs = filesystem_.getAttributes(path);
-    if (!attrs.hasValue()) {
-        return toErrno(attrs.error());
-    }
-    if (attrs.value().type == NodeType::Directory) {
-        return -EISDIR;
-    }
+    const auto attrs = readFs_.getAttributes(path);
+    if (!attrs.hasValue()) return toErrno(attrs.error());
+    if (attrs.value().type == NodeType::Directory) return -EISDIR;
     return 0;
 }
 
@@ -157,14 +194,10 @@ int FuseAdapter::read(
     off_t offset,
     struct fuse_file_info* /*fi*/
 ) const {
-    if (path == nullptr || buf == nullptr || offset < 0) {
-        return -EINVAL;
-    }
+    if (path == nullptr || buf == nullptr || offset < 0) return -EINVAL;
 
-    const auto result = filesystem_.readFile(path, static_cast<std::uint64_t>(offset), size);
-    if (!result.hasValue()) {
-        return toErrno(result.error());
-    }
+    const auto result = readFs_.readFile(path, static_cast<std::uint64_t>(offset), size);
+    if (!result.hasValue()) return toErrno(result.error());
 
     const ByteBuffer& data = result.value();
     const std::size_t maxInt = static_cast<std::size_t>(std::numeric_limits<int>::max());
@@ -176,25 +209,111 @@ int FuseAdapter::read(
 }
 
 int FuseAdapter::statfs(const char* /*path*/, struct statvfs* st) const {
-    if (st == nullptr) {
-        return -EINVAL;
-    }
+    if (st == nullptr) return -EINVAL;
 
     std::memset(st, 0, sizeof(*st));
     st->f_bsize = 4096;
     st->f_frsize = 4096;
-    st->f_flag = ST_RDONLY;
+    st->f_flag = (mutableFs_ == nullptr) ? ST_RDONLY : 0;
     st->f_namemax = 255;
     return 0;
 }
 
-fuse_operations FuseAdapter::makeOperations() noexcept {
+int FuseAdapter::mkdir(const char* path, mode_t /*mode*/) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (path == nullptr) return -EINVAL;
+
+    const auto status = mutableFs_->createDirectory(path);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+int FuseAdapter::create(const char* path, mode_t /*mode*/, struct fuse_file_info* /*fi*/) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (path == nullptr) return -EINVAL;
+
+    const auto status = mutableFs_->createFile(path);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+int FuseAdapter::rename(const char* from, const char* to, unsigned int flags) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (from == nullptr || to == nullptr) return -EINVAL;
+    if (flags != 0 && flags != static_cast<unsigned int>(RENAME_NOREPLACE)) return -EINVAL;
+
+    const bool replaceExisting = (flags & static_cast<unsigned int>(RENAME_NOREPLACE)) == 0;
+    const auto status = mutableFs_->rename(from, to, replaceExisting);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+int FuseAdapter::unlink(const char* path) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (path == nullptr) return -EINVAL;
+
+    const auto status = mutableFs_->removeFile(path);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+int FuseAdapter::rmdir(const char* path) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (path == nullptr) return -EINVAL;
+
+    const auto status = mutableFs_->removeDirectory(path);
+    return status.hasValue() ? 0 : toErrno(status.error());
+}
+
+// shortcut: FSKit issues SETATTR (chmod/chown/utimens) after mkdir/create; persist modes/times in Milestone 8.
+int FuseAdapter::chmod(const char* path, mode_t /*mode*/, struct fuse_file_info* /*fi*/) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (path == nullptr) return -EINVAL;
+
+    const auto attrs = readFs_.getAttributes(path);
+    return attrs.hasValue() ? 0 : toErrno(attrs.error());
+}
+
+int FuseAdapter::chown(
+    const char* path,
+    uid_t /*uid*/,
+    gid_t /*gid*/,
+    struct fuse_file_info* /*fi*/
+) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (path == nullptr) return -EINVAL;
+
+    const auto attrs = readFs_.getAttributes(path);
+    return attrs.hasValue() ? 0 : toErrno(attrs.error());
+}
+
+int FuseAdapter::utimens(
+    const char* path,
+    const struct timespec /*tv*/[2],
+    struct fuse_file_info* /*fi*/
+) {
+    if (mutableFs_ == nullptr) return -EROFS;
+    if (path == nullptr) return -EINVAL;
+
+    const auto attrs = readFs_.getAttributes(path);
+    return attrs.hasValue() ? 0 : toErrno(attrs.error());
+}
+
+fuse_operations FuseAdapter::makeOperations(bool enableMetadataMutations) noexcept {
     fuse_operations ops{};
+    ops.init = cbInit;
     ops.getattr = cbGetattr;
     ops.readdir = cbReaddir;
     ops.open = cbOpen;
     ops.read = cbRead;
     ops.statfs = cbStatfs;
+
+    if (enableMetadataMutations) {
+        ops.mkdir = cbMkdir;
+        ops.create = cbCreate;
+        ops.rename = cbRename;
+        ops.unlink = cbUnlink;
+        ops.rmdir = cbRmdir;
+        ops.chmod = cbChmod;
+        ops.chown = cbChown;
+        ops.utimens = cbUtimens;
+    }
     return ops;
 }
 
