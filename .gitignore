@@ -1,6 +1,15 @@
 build/
 .venv/
 .env
+.env.*
 *.session
-*.session-journal
+*.session-*
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sock
+__pycache__/
+.pytest_cache/
+*.pyc
 .DS_Store

@@ -33,20 +33,25 @@ int main(int argc, char* argv[]) {
     const auto now = static_cast<std::uint64_t>(std::time(nullptr));
 
     if (!dbPath.empty()) {
-        tgdrive::metadata::Database db(dbPath);
-        tgdrive::metadata::migrateSchema(db, now);
-        tgdrive::metadata::SqliteDirectoryRepository dirs(db);
-        tgdrive::metadata::SqliteFileRepository files(db);
-        tgdrive::metadata::SqliteInodeManager inodes(db);
-        tgdrive::VirtualFsService service(
-            dirs,
-            files,
-            inodes,
-            [&](const std::function<void()>& fn) { db.inTransaction(fn); }
-        );
-        tgdrive::FuseAdapter adapter(service, &service);
-        const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(true);
-        return fuse_main(static_cast<int>(fuseArgv.size()), fuseArgv.data(), &ops, &adapter);
+        try {
+            tgdrive::metadata::Database db(dbPath);
+            tgdrive::metadata::migrateSchema(db, now);
+            tgdrive::metadata::SqliteDirectoryRepository dirs(db);
+            tgdrive::metadata::SqliteFileRepository files(db);
+            tgdrive::metadata::SqliteInodeManager inodes(db);
+            tgdrive::VirtualFsService service(
+                dirs,
+                files,
+                inodes,
+                [&](const std::function<void()>& fn) { db.inTransaction(fn); }
+            );
+            tgdrive::FuseAdapter adapter(service, &service);
+            const fuse_operations ops = tgdrive::FuseAdapter::makeOperations(true);
+            return fuse_main(static_cast<int>(fuseArgv.size()), fuseArgv.data(), &ops, &adapter);
+        } catch (const std::exception& exc) {
+            std::cerr << "Error initializing metadata database: " << exc.what() << "\n";
+            return 1;
+        }
     }
 
     tgdrive::ReadOnlyFs fs;

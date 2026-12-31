@@ -10,6 +10,7 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FUSE3 REQUIRED IMPORTED_TARGET fuse3)
 pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
+find_package(nlohmann_json REQUIRED)
 
 add_library(tgdrive_core
     core/src/domain/path.cpp
@@ -28,6 +29,13 @@ add_library(tgdrive_metadata
 target_include_directories(tgdrive_metadata PUBLIC metadata/include)
 target_link_libraries(tgdrive_metadata PUBLIC tgdrive_core PkgConfig::SQLITE3)
 
+add_library(tgdrive_ipc
+    ipc/src/unix_socket_client.cpp
+    ipc/src/ipc_storage_backend.cpp
+)
+target_include_directories(tgdrive_ipc PUBLIC ipc/include)
+target_link_libraries(tgdrive_ipc PUBLIC tgdrive_core nlohmann_json::nlohmann_json)
+
 add_library(tgdrive_fuse
     filesystem/src/fuse_adapter.cpp
 )
@@ -36,7 +44,7 @@ target_link_libraries(tgdrive_fuse PUBLIC tgdrive_core PkgConfig::FUSE3)
 target_compile_definitions(tgdrive_fuse PUBLIC FUSE_USE_VERSION=35 FUSE_DARWIN_ENABLE_EXTENSIONS=0)
 
 add_executable(telegram_drive src/main.cpp)
-target_link_libraries(telegram_drive PRIVATE tgdrive_fuse tgdrive_metadata)
+target_link_libraries(telegram_drive PRIVATE tgdrive_fuse tgdrive_metadata tgdrive_ipc)
 
 enable_testing()
 find_package(GTest REQUIRED)
@@ -47,8 +55,12 @@ add_executable(tgdrive_unit_tests
     tests/unit/test_metadata_repos.cpp
     tests/unit/test_virtual_fs_service.cpp
     tests/unit/test_fuse_adapter.cpp
+    tests/unit/test_ipc_storage_backend.cpp
 )
-target_link_libraries(tgdrive_unit_tests PRIVATE tgdrive_fuse tgdrive_metadata GTest::gtest_main)
+target_link_libraries(tgdrive_unit_tests PRIVATE tgdrive_fuse tgdrive_metadata tgdrive_ipc GTest::gtest_main)
+
+add_executable(tgdrive_ipc_smoke tests/integration/ipc_smoke.cpp)
+target_link_libraries(tgdrive_ipc_smoke PRIVATE tgdrive_ipc)
 
 include(GoogleTest)
 gtest_discover_tests(tgdrive_unit_tests)

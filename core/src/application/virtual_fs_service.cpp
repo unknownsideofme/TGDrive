@@ -5,6 +5,7 @@
 #include <random>
 #include <sstream>
 #include <iomanip>
+#include <unordered_set>
 
 #include "telegram_drive/domain/path.hpp"
 
@@ -151,8 +152,9 @@ bool VirtualFsService::isDescendantOrSelf(
     std::string_view ancestorId,
     std::string_view candidateDirId
 ) const {
+    std::unordered_set<std::string> visited;
     std::string current(candidateDirId);
-    while (true) {
+    while (visited.insert(current).second) {
         if (current == ancestorId) {
             return true;
         }
@@ -162,6 +164,7 @@ bool VirtualFsService::isDescendantOrSelf(
         }
         current = *dir->parentId;
     }
+    return false;
 }
 
 Result<NodeAttributes> VirtualFsService::getAttributes(std::string_view path) const {

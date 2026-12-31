@@ -136,4 +136,50 @@ TEST(VirtualFsServiceTest, persistsHierarchyAndInodesAcrossRestart) {
     fs::remove(dbPath);
 }
 
+
+TEST(VirtualFsServiceTest, renameTerminatesSafelyWhenDirectoryGraphHasCycle) {
+    class CyclicDirRepo final : public tgdrive::IDirectoryRepository {
+    public:
+        std::optional<tgdrive::DirectoryRecord> findById(std::string_view id) const override {
+            if (id == "root") {
+                return tgdrive::DirectoryRecord{"root", tgdrive::InodeId{1}, std::nullopt, "/", 0, 0};
+            }
+            if (id == "x") {
+                return tgdrive::DirectoryRecord{"x", tgdrive::InodeId{2}, std::string("root"), "x", 0, 0};
+            }
+            if (id == "b") {
+                return tgdrive::DirectoryRecord{"b", tgdrive::InodeId{3}, std::string("c"), "b", 0, 0};
+            }
+            if (id == "c") {
+                return tgdrive::DirectoryRecord{"c", tgdrive::InodeId{4}, std::string("b"), "c", 0, 0};
+            }
+            return std::nullopt;
+        }
+        std::optional<tgdrive::DirectoryRecord> findChild(
+            std::string_view parentId,
+            std::string_view name
+        ) const override {
+            if (parentId == "root" && name == "x") return findById("x");
+            if (parentId == "root" && name == "b") return findById("b");
+            return std::nullopt;
+        }
+        std::vector<tgdrive::DirectoryRecord> listChildren(std::string_view) const override {
+            return {};
+        }
+        void insert(const tgdrive::DirectoryRecord&) override {}
+        void move(std::string_view, std::string_view, std::string_view, std::uint64_t) override {}
+        void softDelete(std::string_view, std::uint64_t) override {}
+    };
+
+    CyclicDirRepo dirs;
+    tgdrive::metadata::Database db(":memory:");
+    tgdrive::metadata::migrateSchema(db, 100);
+    tgdrive::metadata::SqliteFileRepository files(db);
+    tgdrive::metadata::SqliteInodeManager inodes(db);
+    tgdrive::VirtualFsService service(dirs, files, inodes);
+
+    const auto status = service.rename("/x", "/b/moved");
+    ASSERT_TRUE(status.hasValue());
+}
+
 }  // namespace

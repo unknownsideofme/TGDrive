@@ -24,7 +24,7 @@ Result<std::string> normalizePath(std::string_view raw) {
 
         const std::size_t end = raw.find('/', pos);
         const std::string_view segment = raw.substr(pos, end - pos);
-        if (segment == "." || segment == "..") {
+        if (segment == "." || segment == ".." || segment.size() > 255) {
             return Result<std::string>::fail(FsError::InvalidPath);
         }
 

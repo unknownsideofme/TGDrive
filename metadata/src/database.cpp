@@ -1,7 +1,9 @@
 #include "telegram_drive/metadata/database.hpp"
 
 #include <sqlite3.h>
+#include <sys/stat.h>
 
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -45,6 +47,9 @@ Statement& Statement::operator=(Statement&& other) noexcept {
 }
 
 void Statement::bindText(int index, std::string_view value) {
+    if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("SQLite text parameter exceeds INT_MAX");
+    }
     const int rc = sqlite3_bind_text(
         stmt_,
         index,
@@ -120,6 +125,12 @@ Database::Database(const std::string& path) {
     exec("PRAGMA foreign_keys = ON;");
     exec("PRAGMA journal_mode = WAL;");
     exec("PRAGMA busy_timeout = 5000;");
+
+    if (path != ":memory:") {
+        ::chmod(path.c_str(), 0600);
+        ::chmod((path + "-wal").c_str(), 0600);
+        ::chmod((path + "-shm").c_str(), 0600);
+    }
 }
 
 Database::~Database() {

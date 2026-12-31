@@ -17,6 +17,7 @@ TEST(PathTest, rejectsEmptyRelativeTraversalDotAndNullByte) {
     EXPECT_FALSE(tgdrive::normalizePath("/Docs/.").hasValue());
     EXPECT_FALSE(tgdrive::normalizePath("/Docs/..").hasValue());
     EXPECT_FALSE(tgdrive::normalizePath(std::string_view("/a\0b", 4)).hasValue());
+    EXPECT_FALSE(tgdrive::normalizePath("/" + std::string(256, 'a')).hasValue());
 }
 
 TEST(PathTest, splitsParentAndNameCorrectly) {

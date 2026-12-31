@@ -1,0 +1,17 @@
+[project]
+name = "telegram-service"
+version = "0.1.0"
+description = "Telethon MTProto storage service for TelegramDrive"
+requires-python = ">=3.11"
+dependencies = [
+    "telethon>=1.36",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <sys/stat.h>
 #include <string>
 
 #include "telegram_drive/metadata/database.hpp"
@@ -20,7 +21,11 @@ public:
                 ("tgdrive-test-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".db")) {
         fs::remove(path_);
     }
-    ~TempDb() { fs::remove(path_); }
+    ~TempDb() {
+        fs::remove(path_);
+        fs::remove(path_.string() + "-wal");
+        fs::remove(path_.string() + "-shm");
+    }
 
     [[nodiscard]] std::string path() const { return path_.string(); }
 
@@ -77,6 +82,9 @@ TEST(InodeManagerTest, persistsMonotonicInodesAcrossReopen) {
         second = inodes.allocate();
     }
 
+    struct stat st {};
+    ASSERT_EQ(::stat(temp.path().c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600);
     EXPECT_EQ(first.value, 2U);
     EXPECT_EQ(second.value, 3U);
 
