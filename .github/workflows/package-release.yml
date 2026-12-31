@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   package:
-    name: Build & Verify TelegramDrive.app
+    name: Build & Verify TGDrive.app
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -37,19 +37,22 @@ jobs:
           telegram-service/.venv/bin/pip install --upgrade pip
           telegram-service/.venv/bin/pip install -e telegram-service pyinstaller
 
-      - name: Package standalone TelegramDrive.app
+      - name: Package standalone TGDrive.app and DMG
         run: |
           export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
           ./scripts/package.sh
 
-      - name: Verify app signature and archive checksum
+      - name: Verify app signature, DMG integrity, and checksums
         run: |
-          codesign --verify --deep --strict dist/TelegramDrive.app
-          shasum -a 256 dist/TelegramDrive-macos-arm64.zip
+          codesign --verify --deep --strict dist/TGDrive.app
+          hdiutil verify dist/TGDrive-macos-arm64.dmg
+          shasum -a 256 dist/TGDrive-macos-arm64.dmg dist/TGDrive-macos-arm64.zip
 
-      - name: Upload release zip artifact
+      - name: Upload release artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: TelegramDrive-macos-arm64
-          path: dist/TelegramDrive-macos-arm64.zip
+          name: TGDrive-macos-arm64
+          path: |
+            dist/TGDrive-macos-arm64.dmg
+            dist/TGDrive-macos-arm64.zip
           if-no-files-found: error

@@ -1,0 +1,42 @@
+name: macOS FSKit Mount Integration Tests
+
+on:
+  # Uncomment after registering a self-hosted macOS runner with macFUSE + macFUSE (local) enabled.
+  # Never trigger self-hosted runners on untrusted pull_request events from forks.
+  # push:
+  #   branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mount-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mount-tests:
+    name: Live FSKit Mount Suite (self-hosted macOS)
+    runs-on: [self-hosted, macOS, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Release C++ engine
+        run: |
+          export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+
+      - name: Ensure Python venv exists for fake IPC servers
+        run: |
+          if [ ! -x telegram-service/.venv/bin/python ]; then
+            python3 -m venv telegram-service/.venv
+          fi
+
+      - name: Run all 5 live FSKit mount integration tests
+        run: |
+          ./tests/integration/test_mount.sh build/telegram_drive
+          ./tests/integration/test_metadata_mount.sh build/telegram_drive
+          ./tests/integration/test_writable_mount.sh build/telegram_drive
+          ./tests/integration/test_lazy_download_mount.sh build/telegram_drive
+          ./tests/integration/test_cache_eviction_mount.sh build/telegram_drive

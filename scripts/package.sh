@@ -3,14 +3,15 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 DIST_DIR="${ROOT_DIR}/dist"
-APP_BUNDLE="${DIST_DIR}/TelegramDrive.app"
+APP_BUNDLE="${DIST_DIR}/TGDrive.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
 HELPERS_DIR="${CONTENTS}/Helpers"
 PY_BUILD="${ROOT_DIR}/build-pyinstaller"
-STAGE_DIR="${DIST_DIR}/TelegramDrive"
-ZIP_ARCHIVE="${DIST_DIR}/TelegramDrive-macos-arm64.zip"
-VERSION="0.1.0"
+STAGE_DIR="${DIST_DIR}/dmg-stage"
+DMG_PATH="${DIST_DIR}/TGDrive-macos-arm64.dmg"
+ZIP_ARCHIVE="${DIST_DIR}/TGDrive-macos-arm64.zip"
+VERSION="0.1.1"
 
 echo "1/5 Building Release C++ engine..."
 cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/build" -DCMAKE_BUILD_TYPE=Release
@@ -33,7 +34,7 @@ echo "3/5 Building Release SwiftUI app..."
 swift build --package-path "${ROOT_DIR}/macos-app" -c release --product TelegramDriveApp
 SWIFT_BIN="$(swift build --package-path "${ROOT_DIR}/macos-app" -c release --show-bin-path)/TelegramDriveApp"
 
-echo "4/5 Assembling TelegramDrive.app bundle..."
+echo "4/5 Assembling TGDrive.app bundle..."
 cp "${SWIFT_BIN}" "${MACOS_DIR}/TelegramDriveApp"
 cp "${ROOT_DIR}/build/telegram_drive" "${HELPERS_DIR}/telegram_drive"
 chmod 755 "${MACOS_DIR}/TelegramDriveApp" "${HELPERS_DIR}/telegram_drive" "${HELPERS_DIR}/tgdrive-service"
@@ -52,15 +53,15 @@ cat <<PLIST > "${CONTENTS}/Info.plist"
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>TelegramDrive</string>
+    <string>TGDrive</string>
     <key>CFBundleDisplayName</key>
-    <string>TelegramDrive</string>
+    <string>TGDrive</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -73,31 +74,35 @@ PLIST
 codesign --force --deep --sign - "${APP_BUNDLE}"
 
 cat <<'TXT' > "${STAGE_DIR}/INSTALL.txt"
-TelegramDrive (macOS Apple Silicon)
-===================================
+TGDrive (macOS Apple Silicon)
+=============================
 
 Prerequisites (one time):
   1. Install macFUSE 5.x (https://macfuse.github.io/).
   2. Enable BOTH "macFUSE" and "macFUSE (local)" in:
      System Settings -> General -> Login Items & Extensions -> File System Extensions
   3. If macOS Gatekeeper blocks the unsigned app after downloading, run once:
-     xattr -dr com.apple.quarantine TelegramDrive.app
+     xattr -dr com.apple.quarantine /Applications/TGDrive.app
 
 Run:
-  Drag TelegramDrive.app to Applications (optional) and double-click it.
+  Drag TGDrive.app to Applications and double-click it.
   - Click Mount (first time asks for API ID, API Hash, phone/OTP, and TG_DRIVE channel)
   - Click Unmount to eject and stop background services
   - Click Status to refresh upload/cache/mount status
 
+Note: symlinks are stored locally in SQLite and are not synced to Telegram.
 No git clone, Python, Homebrew, or compiler is needed.
 TXT
 
-echo "5/5 Creating distributable archive ${ZIP_ARCHIVE}..."
-cp -R "${APP_BUNDLE}" "${STAGE_DIR}/TelegramDrive.app"
-rm -f "${ZIP_ARCHIVE}"
+echo "5/5 Creating ${DMG_PATH} and ${ZIP_ARCHIVE}..."
+cp -R "${APP_BUNDLE}" "${STAGE_DIR}/TGDrive.app"
+ln -s /Applications "${STAGE_DIR}/Applications"
+rm -f "${DMG_PATH}" "${ZIP_ARCHIVE}"
+hdiutil create -volname "TGDrive" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_PATH}"
 ditto -c -k --norsrc --keepParent "${STAGE_DIR}" "${ZIP_ARCHIVE}"
 rm -rf "${PY_BUILD}" "${STAGE_DIR}"
 
 echo ""
-echo "PASS: standalone app ready:"
-ls -lh "${APP_BUNDLE}" "${ZIP_ARCHIVE}"
+echo "PASS: standalone artifacts ready:"
+ls -lh "${APP_BUNDLE}" "${DMG_PATH}" "${ZIP_ARCHIVE}"
+shasum -a 256 "${DMG_PATH}" "${ZIP_ARCHIVE}"

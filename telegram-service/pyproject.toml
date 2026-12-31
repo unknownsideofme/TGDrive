@@ -1,6 +1,6 @@
 [project]
 name = "telegram-service"
-version = "0.1.0"
+version = "0.1.1"
 description = "Telethon MTProto storage service for TelegramDrive"
 requires-python = ">=3.11"
 dependencies = [

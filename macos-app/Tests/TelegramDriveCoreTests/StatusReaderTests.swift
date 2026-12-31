@@ -31,6 +31,7 @@ import Testing
     INSERT INTO files VALUES ('3', 512, 'QUEUED', NULL);
     INSERT INTO files VALUES ('4', 128, 'FAILED', NULL);
     INSERT INTO files VALUES ('5', 9999, 'UPLOADED', 123);
+    INSERT INTO files VALUES ('6', 42, 'SYMLINK', NULL);
     INSERT INTO cache_entries VALUES ('1', 1024);
     INSERT INTO operations VALUES ('op1', 'PENDING');
     """

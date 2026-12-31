@@ -1,4 +1,4 @@
-name: macOS SwiftUI App Build
+name: macOS SwiftUI App Tests & Build
 
 on:
   push:
@@ -20,11 +20,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-app:
-    name: Build TelegramDriveApp (Release)
+  test-and-build:
+    name: Swift Test & Release Build (macOS)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build SwiftUI app
+      - name: Run Swift unit tests
+        run: swift test --package-path macos-app
+
+      - name: Build SwiftUI app (Release)
         run: swift build --package-path macos-app -c release --product TelegramDriveApp
