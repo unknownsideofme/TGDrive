@@ -1,0 +1,44 @@
+name: Python Telegram Service Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "telegram-service/**"
+      - ".github/workflows/python-tests.yml"
+  pull_request:
+    paths:
+      - "telegram-service/**"
+      - ".github/workflows/python-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: Pytest & Coverage (Python 3.11)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: telegram-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: telegram-service/pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" pytest-cov
+
+      - name: Run pytest with coverage gate
+        run: pytest --cov=telegram_service --cov-report=term-missing --cov-fail-under=80 -v

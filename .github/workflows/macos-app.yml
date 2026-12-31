@@ -1,0 +1,30 @@
+name: macOS SwiftUI App Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "macos-app/**"
+      - ".github/workflows/macos-app.yml"
+  pull_request:
+    paths:
+      - "macos-app/**"
+      - ".github/workflows/macos-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-app:
+    name: Build TelegramDriveApp (Release)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build SwiftUI app
+        run: swift build --package-path macos-app -c release --product TelegramDriveApp

@@ -1,0 +1,66 @@
+name: IPC Integration Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "CMakeLists.txt"
+      - "core/**"
+      - "ipc/**"
+      - "telegram-service/src/telegram_service/protocol.py"
+      - "telegram-service/src/telegram_service/ipc_server.py"
+      - "telegram-service/src/telegram_service/errors.py"
+      - "telegram-service/src/telegram_service/storage_gateway.py"
+      - "tests/integration/ipc_smoke.cpp"
+      - "tests/integration/test_ipc_roundtrip.sh"
+      - ".github/workflows/ipc-integration.yml"
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "core/**"
+      - "ipc/**"
+      - "telegram-service/src/telegram_service/protocol.py"
+      - "telegram-service/src/telegram_service/ipc_server.py"
+      - "telegram-service/src/telegram_service/errors.py"
+      - "telegram-service/src/telegram_service/storage_gateway.py"
+      - "tests/integration/ipc_smoke.cpp"
+      - "tests/integration/test_ipc_roundtrip.sh"
+      - ".github/workflows/ipc-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipc-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipc-roundtrip:
+    name: C++ <-> Python Unix Socket Roundtrip
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build dependencies
+        env:
+          NONINTERACTIVE: "1"
+        run: |
+          brew install cmake pkg-config sqlite googletest nlohmann-json
+          brew install --cask macfuse
+
+      - name: Build IPC smoke client
+        run: |
+          export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target tgdrive_ipc_smoke -j
+
+      - name: Create Python venv for integration script
+        run: python -m venv telegram-service/.venv
+
+      - name: Run cross-language IPC roundtrip
+        run: ./tests/integration/test_ipc_roundtrip.sh build/tgdrive_ipc_smoke
