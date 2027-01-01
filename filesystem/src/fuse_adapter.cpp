@@ -346,11 +346,11 @@ int FuseAdapter::readlink(const char* path, char* buf, size_t size) {
     const auto target = readFs_.readLink(path);
     if (!target.hasValue()) return toErrno(target.error());
 
-    const std::size_t copyLen = std::min(target.value().size(), size - 1);
-    if (copyLen > 0) {
-        std::memcpy(buf, target.value().data(), copyLen);
+    if (target.value().size() >= size) {
+        return -ENAMETOOLONG;
     }
-    buf[copyLen] = '\0';
+    std::memcpy(buf, target.value().data(), target.value().size());
+    buf[target.value().size()] = '\0';
     return 0;
 }
 
