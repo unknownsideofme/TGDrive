@@ -757,10 +757,6 @@ Status VirtualFsService::flushFile(std::string_view path) {
         .sha256 = sha.value(),
     };
 
-    if (!uploads_->enqueue(std::move(task))) {
-        return Status::fail(FsError::Busy);
-    }
-
     const std::uint64_t now = clock_();
     runInTransaction_([&] {
         files_.updateLocalContent(
@@ -784,6 +780,9 @@ Status VirtualFsService::flushFile(std::string_view path) {
         }
     });
     dirtyFiles_.erase(node.value().id);
+
+    // If the bounded in-memory queue is full, the DB row stays QUEUED for feedPendingUploads().
+    (void)uploads_->enqueue(std::move(task));
     return okStatus();
 }
 
@@ -844,6 +843,57 @@ bool VirtualFsService::isFileEvictable(std::string_view fileId) const {
     }
     const auto file = files_.findById(fileId);
     return file.has_value() && file->remoteStatus == kRemoteStatusUploaded;
+}
+
+
+std::size_t VirtualFsService::feedPendingUploads(std::size_t maxItems) {
+    if (operations_ == nullptr || staging_ == nullptr || uploads_ == nullptr || maxItems == 0) {
+        return 0;
+    }
+
+    std::vector<UploadTask> candidates;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::unordered_set<std::string> seen;
+        for (const OperationRecord& op : operations_->listIncomplete()) {
+            if (candidates.size() >= maxItems) break;
+            if (op.operationType != kOpTypeUpload) continue;
+            if (!seen.insert(op.fileId).second) continue;
+            if (uploads_->isActive(op.fileId)) continue;
+
+            const auto file = files_.findById(op.fileId);
+            if (!file.has_value() || file->remoteStatus != kRemoteStatusQueued) continue;
+            if (!staging_->exists(op.fileId)) continue;
+
+            const auto size = file->sizeBytes > 0
+                ? Result<std::uint64_t>::ok(file->sizeBytes)
+                : staging_->fileSize(op.fileId);
+            std::optional<std::string> sha = file->sha256;
+            if (!sha.has_value()) {
+                const auto computed = staging_->computeSha256(op.fileId);
+                if (!computed.hasValue()) continue;
+                sha = computed.value();
+            }
+            if (!size.hasValue()) continue;
+
+            candidates.push_back(UploadTask{
+                .fileId = op.fileId,
+                .localPath = staging_->pathFor(op.fileId),
+                .filename = file->name,
+                .sizeBytes = size.value(),
+                .sha256 = *sha,
+            });
+        }
+    }
+
+    std::size_t enqueued = 0;
+    for (UploadTask& task : candidates) {
+        if (!uploads_->enqueue(std::move(task))) {
+            break;
+        }
+        ++enqueued;
+    }
+    return enqueued;
 }
 
 }  // namespace tgdrive

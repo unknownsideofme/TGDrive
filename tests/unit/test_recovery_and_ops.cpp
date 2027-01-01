@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <atomic>
 
 #include <filesystem>
 #include <string>
@@ -15,6 +16,7 @@
 #include "telegram_drive/metadata/operation_repository.hpp"
 #include "telegram_drive/metadata/schema.hpp"
 #include "telegram_drive/storage/staging_store.hpp"
+#include "telegram_drive/storage/upload_manager.hpp"
 
 namespace {
 
@@ -221,6 +223,92 @@ TEST(VirtualFsOpsTest, flushConfirmAndFailUpdatePersistentOperations) {
     ASSERT_TRUE(latest.has_value());
     EXPECT_EQ(latest->status, tgdrive::kOpStatusFailed);
     EXPECT_EQ(latest->errorMessage, "auth expired");
+}
+
+
+TEST(VirtualFsOpsTest, feederDrainsOverflowQueuedFilesBeyondMaxQueueSize) {
+    TempDir dir("feeder");
+    tgdrive::metadata::Database db(":memory:");
+    tgdrive::metadata::migrateSchema(db, 100);
+    tgdrive::metadata::SqliteDirectoryRepository dirs(db);
+    tgdrive::metadata::SqliteFileRepository files(db);
+    tgdrive::metadata::SqliteInodeManager inodes(db);
+    tgdrive::metadata::SqliteOperationRepository ops(db);
+    tgdrive::storage::LocalStagingStore staging(dir.path());
+
+    struct CountingBackend final : public tgdrive::IStorageBackend {
+        std::atomic<int> uploads{0};
+        tgdrive::StorageResult<tgdrive::UploadResult> upload(const tgdrive::UploadRequest& req) override {
+            const int n = ++uploads;
+            return tgdrive::StorageResult<tgdrive::UploadResult>::ok(tgdrive::UploadResult{
+                .id = tgdrive::RemoteFileId{"-1", std::to_string(n)},
+                .documentId = "d" + std::to_string(n),
+                .sizeBytes = req.sizeBytes,
+                .uploadedAtEpochSec = 100,
+            });
+        }
+        tgdrive::StorageResult<tgdrive::DownloadResult> download(const tgdrive::DownloadRequest&) override {
+            return tgdrive::StorageResult<tgdrive::DownloadResult>::fail(tgdrive::StorageError::NotFound);
+        }
+        tgdrive::StorageResult<tgdrive::RemoteFileMetadata> getMetadata(const tgdrive::RemoteFileId&) override {
+            return tgdrive::StorageResult<tgdrive::RemoteFileMetadata>::fail(tgdrive::StorageError::NotFound);
+        }
+        tgdrive::StorageResult<bool> exists(const tgdrive::RemoteFileId&) override {
+            return tgdrive::StorageResult<bool>::ok(false);
+        }
+    } backend;
+
+    tgdrive::VirtualFsService* svcPtr = nullptr;
+    tgdrive::storage::UploadManager uploader(
+        backend,
+        [&](const tgdrive::UploadTask& task, const tgdrive::UploadResult& res) {
+            svcPtr->recordUploadConfirmed(task.fileId, res.id.chatId, res.id.messageId, task.sha256, res.sizeBytes);
+            (void)svcPtr->feedPendingUploads(4);
+        },
+        [&](const tgdrive::UploadTask& task, tgdrive::StorageError, const std::string& msg) {
+            svcPtr->recordUploadFailed(task.fileId, msg);
+            (void)svcPtr->feedPendingUploads(4);
+        },
+        tgdrive::storage::UploadManagerConfig{.workerCount = 1, .maxQueueSize = 1}
+    );
+
+    tgdrive::VirtualFsService service(
+        dirs, files, inodes,
+        [&](const std::function<void()>& fn) { db.inTransaction(fn); },
+        [] { return 100ULL; },
+        nullptr,
+        &staging,
+        &uploader,
+        nullptr,
+        nullptr,
+        &ops
+    );
+    svcPtr = &service;
+
+    // Flush 5 files with maxQueueSize=1 — none may fail with Busy or stay LOCAL_ONLY.
+    for (int i = 0; i < 5; ++i) {
+        const std::string path = "/f" + std::to_string(i) + ".txt";
+        ASSERT_TRUE(service.createFile(path).hasValue());
+        ASSERT_TRUE(service.writeFile(path, 0, reinterpret_cast<const std::uint8_t*>("hi"), 2).hasValue());
+        ASSERT_TRUE(service.flushFile(path).hasValue());
+    }
+
+    // Drain any queued overflow until all 5 are confirmed UPLOADED.
+    for (int spin = 0; spin < 20; ++spin) {
+        uploader.waitForIdle();
+        if (service.feedPendingUploads(10) == 0) {
+            break;
+        }
+    }
+    uploader.waitForIdle();
+
+    EXPECT_EQ(backend.uploads.load(), 5);
+    for (int i = 0; i < 5; ++i) {
+        const auto rec = files.findChild("root", "f" + std::to_string(i) + ".txt");
+        ASSERT_TRUE(rec.has_value());
+        EXPECT_EQ(rec->remoteStatus, tgdrive::kRemoteStatusUploaded);
+    }
+    EXPECT_TRUE(ops.listIncomplete().empty());
 }
 
 }  // namespace
