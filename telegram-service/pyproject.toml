@@ -5,6 +5,7 @@ description = "Telethon MTProto storage service for TelegramDrive"
 requires-python = ">=3.11"
 dependencies = [
     "telethon>=1.36",
+    "cryptg>=0.4",
 ]
 
 [project.optional-dependencies]

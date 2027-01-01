@@ -123,7 +123,7 @@ int main(int argc, char* argv[]) {
                         servicePtr->recordUploadFailed(task.fileId, msg);
                     }
                 },
-                tgdrive::storage::UploadManagerConfig{.maxQueueSize = 4096},
+                tgdrive::storage::UploadManagerConfig{.workerCount = 4, .maxQueueSize = 4096},
                 [&](const tgdrive::UploadTask& task) {
                     return servicePtr != nullptr && servicePtr->isFileDeleted(task.fileId);
                 }
