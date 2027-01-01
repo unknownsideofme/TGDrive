@@ -1,6 +1,18 @@
-# TelegramDrive (TGDrive)
+<p align="center">
+  <img src="./tgdrive-logo-dark.svg" alt="TGDrive logo" width="440" />
+</p>
 
-A macOS virtual cloud filesystem backed by a private Telegram channel or group, mounted directly under **Finder → Locations** via macFUSE 5 (`backend=fskit,local`).
+<h1 align="center">TelegramDrive (TGDrive)</h1>
+
+<p align="center">
+  <img src="./tgdrive-icon.svg" alt="TGDrive icon (SVG)" width="56" />
+  &nbsp;&nbsp;
+  <img src="./tgdrive-icon.ico" alt="TGDrive icon (ICO)" width="56" />
+</p>
+
+<p align="center">
+  A macOS virtual cloud filesystem backed by a private Telegram channel or group, mounted directly under <strong>Finder → Locations</strong> via macFUSE 5 (<code>backend=fskit,local</code>).
+</p>
 
 ## Quick Start (Prebuilt macOS Apple Silicon App)
 1. Install [macFUSE 5.x](https://macfuse.github.io/).
@@ -25,6 +37,14 @@ A macOS virtual cloud filesystem backed by a private Telegram channel or group, 
 ./scripts/coverage.sh  # Measure C++ (llvm-cov) and Python (pytest-cov) coverage
 ./scripts/package.sh   # Build dist/TGDrive.app, TGDrive-macos-arm64.dmg, and .zip
 ```
+
+## Assets & Icons
+| Asset | Purpose |
+|---|---|
+| [`tgdrive-logo-dark.svg`](./tgdrive-logo-dark.svg) | Dark banner logo |
+| [`tgdrive-icon.svg`](./tgdrive-icon.svg) | Scalable vector app icon |
+| [`tgdrive-icon.ico`](./tgdrive-icon.ico) | Windows / multi-size raster icon |
+| [`tgdrive.icns`](./tgdrive.icns) | macOS app bundle icon (generated from `tgdrive-icon.ico`) |
 
 ## Known Limitations
 - **Symlinks are local-only:** stored in SQLite v5 and not synced to Telegram.

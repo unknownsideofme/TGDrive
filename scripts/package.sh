@@ -11,7 +11,7 @@ PY_BUILD="${ROOT_DIR}/build-pyinstaller"
 STAGE_DIR="${DIST_DIR}/dmg-stage"
 DMG_PATH="${DIST_DIR}/TGDrive-macos-arm64.dmg"
 ZIP_ARCHIVE="${DIST_DIR}/TGDrive-macos-arm64.zip"
-VERSION="0.1.1"
+VERSION="0.7.3"
 
 echo "1/5 Building Release C++ engine..."
 cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/build" -DCMAKE_BUILD_TYPE=Release
@@ -19,7 +19,8 @@ cmake --build "${ROOT_DIR}/build" --target telegram_drive -j
 
 echo "2/5 Freezing Python Telethon service into standalone binary..."
 rm -rf "${PY_BUILD}" "${APP_BUNDLE}" "${STAGE_DIR}"
-mkdir -p "${MACOS_DIR}" "${HELPERS_DIR}" "${STAGE_DIR}"
+RESOURCES_DIR="${CONTENTS}/Resources"
+mkdir -p "${MACOS_DIR}" "${HELPERS_DIR}" "${RESOURCES_DIR}" "${STAGE_DIR}"
 "${ROOT_DIR}/telegram-service/.venv/bin/pyinstaller" \
     --onefile \
     --clean \
@@ -37,6 +38,9 @@ SWIFT_BIN="$(swift build --package-path "${ROOT_DIR}/macos-app" -c release --sho
 echo "4/5 Assembling TGDrive.app bundle..."
 cp "${SWIFT_BIN}" "${MACOS_DIR}/TelegramDriveApp"
 cp "${ROOT_DIR}/build/telegram_drive" "${HELPERS_DIR}/telegram_drive"
+if [[ -f "${ROOT_DIR}/tgdrive.icns" ]]; then
+    cp "${ROOT_DIR}/tgdrive.icns" "${RESOURCES_DIR}/TGDrive.icns"
+fi
 chmod 755 "${MACOS_DIR}/TelegramDriveApp" "${HELPERS_DIR}/telegram_drive" "${HELPERS_DIR}/tgdrive-service"
 
 cat <<PLIST > "${CONTENTS}/Info.plist"
@@ -61,9 +65,11 @@ cat <<PLIST > "${CONTENTS}/Info.plist"
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>CFBundleIconFile</key>
+    <string>TGDrive</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
@@ -97,6 +103,13 @@ TXT
 echo "5/5 Creating ${DMG_PATH} and ${ZIP_ARCHIVE}..."
 cp -R "${APP_BUNDLE}" "${STAGE_DIR}/TGDrive.app"
 ln -s /Applications "${STAGE_DIR}/Applications"
+if [[ -f "${ROOT_DIR}/tgdrive.icns" ]]; then
+    cp "${ROOT_DIR}/tgdrive.icns" "${STAGE_DIR}/.VolumeIcon.icns"
+    if command -v SetFile >/dev/null 2>&1; then
+        SetFile -c icnC "${STAGE_DIR}/.VolumeIcon.icns" || true
+        SetFile -a C "${STAGE_DIR}" || true
+    fi
+fi
 rm -f "${DMG_PATH}" "${ZIP_ARCHIVE}"
 hdiutil create -volname "TGDrive" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_PATH}"
 ditto -c -k --norsrc --keepParent "${STAGE_DIR}" "${ZIP_ARCHIVE}"
