@@ -149,6 +149,30 @@ def test_rejects_cross_chat_access_symlinks_and_empty_download(tmp_path: Path) -
     asyncio.run(scenario())
 
 
+def test_delete_enforces_storage_channel_and_handles_missing_message():
+    from telegram_service.errors import InvalidRequestError
+
+    deleted_ids: list[tuple[int, list[int]]] = []
+
+    class _DelClient:
+        async def get_entity(self, target):
+            return type("E", (), {"id": 999})()
+
+        async def get_messages(self, entity, ids):
+            if ids == 42:
+                return type("M", (), {"id": 42, "media": object()})()
+            return None
+
+        async def delete_messages(self, entity, ids, revoke=True):
+            deleted_ids.append((entity.id, list(ids)))
+
+    gw = TelethonGateway(_DelClient(), "-100999")
+    assert asyncio.run(gw.delete("-100999", "42")) is True
+    assert deleted_ids == [(999, [42])]
+    assert asyncio.run(gw.delete("-100999", "999")) is False
+
+    with pytest.raises(InvalidRequestError):
+        asyncio.run(gw.delete("-100777", "42"))
 def test_upload_uses_512kb_part_size_for_large_files(tmp_path):
     small = tmp_path / "small.bin"
     small.write_bytes(b"x" * 16)

@@ -158,3 +158,17 @@ class TelethonGateway:
             return True
         except RemoteNotFoundError:
             return False
+
+    async def delete(self, chat_id: str, message_id: str) -> bool:
+        try:
+            entity, message = await self._fetch_message(chat_id, message_id)
+            await self._client.delete_messages(entity, [message.id], revoke=True)
+            return True
+        except RemoteNotFoundError:
+            return False
+        except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
+            raise AuthRequiredError("Telegram authentication required") from exc
+        except FloodWaitError as exc:
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
+        except OSError as exc:
+            raise NetworkFailureError(f"Delete network error: {exc}") from exc
