@@ -39,6 +39,8 @@ def _load_auth_env() -> tuple[int, str, str]:
 
 
 def _harden_session_permissions(session_path: str) -> None:
+    if sys.platform == "win32":
+        return
     for suffix in ("", "-journal", "-wal", "-shm"):
         candidate = session_path + suffix
         if os.path.exists(candidate):
@@ -167,8 +169,12 @@ async def _run_server() -> None:
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop_event.set)
+    if sys.platform != "win32":
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop_event.set)
+    else:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop_event.set))
 
     try:
         await stop_event.wait()
