@@ -1,0 +1,75 @@
+/* TGDrive Design System — Serene Daylight Editorial (inspired by DoseIQ ref.mp4)
+   Coherent calm palette:
+   - Warm Alabaster & Espresso Neutrals (hue 42 deg: #FAF7F1 -> #1D2220)
+   - Glacial Sage-Teal Primary & Atmosphere (hue 166 deg: #F0F5F3 -> #2F5654)
+   - Soft Slate-Blue Accent Pills (hue 192 deg: #DCE8EB -> #8FB4BE)
+*/
+
+:root {
+  /* Warm alabaster & espresso ink */
+  --cream-50:  #FCFBF8;
+  --cream-100: #F8F4EC;
+  --cream-200: #F0EADF;
+  --cream-300: #E3DBCD;
+  --ink-900:   #1C2321;
+  --ink-800:   #2B3431;
+  --ink-600:   #4B5652;
+  --ink-500:   #636E6A;
+  --ink-400:   #7D8783;
+
+  /* Sage mist atmosphere */
+  --sage-50:   #F1F5F3;
+  --sage-100:  #E2EAE6;
+  --sage-200:  #CEDCD7;
+  --sage-300:  #B6CBC4;
+  --sage-700:  #2D5451;
+  --sage-800:  #213F3D;
+
+  /* Soft glacial blue-teal accent (buttons & Optimal status pills) */
+  --teal-100:  #E3EDF0;
+  --teal-200:  #C6DCE1;
+  --teal-300:  #A8C6CE;
+  --teal-400:  #8DB2BC;
+  --teal-700:  #264D57;
+
+  /* Layered stack subtle pastel glass tints */
+  --layer-1: #C9D2E3;
+  --layer-2: #B9D4D3;
+  --layer-3: #C3DBC9;
+  --layer-4: #E7DECB;
+
+  /* Semantic aliases */
+  --bg-page: var(--cream-100);
+  --bg-card: rgba(252, 251, 248, 0.90);
+  --bg-card-solid: var(--cream-50);
+  --bg-code: #ECE7DC;
+  --line-hairline: rgba(28, 35, 33, 0.09);
+  --line-strong: rgba(28, 35, 33, 0.16);
+  --text-primary: var(--ink-900);
+  --text-secondary: var(--ink-600);
+  --text-muted: var(--ink-500);
+
+  /* Soft daylight sage/warm tinted shadows (never harsh black) */
+  --shadow-soft:
+    0 2px 6px rgba(33, 52, 49, 0.04),
+    0 18px 46px -14px rgba(33, 52, 49, 0.10);
+  --shadow-float:
+    0 4px 12px rgba(33, 52, 49, 0.06),
+    0 32px 72px -20px rgba(33, 52, 49, 0.16);
+  --shadow-pill:
+    0 2px 8px rgba(38, 77, 87, 0.12),
+    0 10px 24px -10px rgba(38, 77, 87, 0.22);
+
+  /* Typography & layout */
+  --max-width: 1140px;
+  --bar-height: 36px;
+  --header-height: 64px;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+  --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 180ms;
+  --duration-base: 300ms;
+}

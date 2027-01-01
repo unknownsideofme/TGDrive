@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="./tgdrive-logo-dark.svg" alt="TGDrive logo" width="440" />
+  <img src="./tgdrive-logo-animated-v2.svg" alt="TGDrive animated logo" width="440" />
 </p>
 
 <h1 align="center">TelegramDrive (TGDrive)</h1>
 
 <p align="center">
-  <img src="./tgdrive-icon.svg" alt="TGDrive icon (SVG)" width="56" />
+  <img src="./tgdrive-icon-animated.svg" alt="TGDrive animated icon (SVG)" width="56" />
   &nbsp;&nbsp;
   <img src="./tgdrive-icon.ico" alt="TGDrive icon (ICO)" width="56" />
 </p>
@@ -41,8 +41,10 @@
 ## Assets & Icons
 | Asset | Purpose |
 |---|---|
-| [`tgdrive-logo-dark.svg`](./tgdrive-logo-dark.svg) | Dark banner logo |
-| [`tgdrive-icon.svg`](./tgdrive-icon.svg) | Scalable vector app icon |
+| [`tgdrive-logo-animated-v2.svg`](./tgdrive-logo-animated-v2.svg) | Animated dark banner logo |
+| [`tgdrive-logo-dark.svg`](./tgdrive-logo-dark.svg) | Static dark banner logo |
+| [`tgdrive-icon-animated.svg`](./tgdrive-icon-animated.svg) | Animated scalable vector app icon |
+| [`tgdrive-icon.svg`](./tgdrive-icon.svg) | Static scalable vector app icon |
 | [`tgdrive-icon.ico`](./tgdrive-icon.ico) | Windows / multi-size raster icon |
 | [`tgdrive.icns`](./tgdrive.icns) | macOS app bundle icon (generated from `tgdrive-icon.ico`) |
 
