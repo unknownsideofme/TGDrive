@@ -147,3 +147,26 @@ def test_rejects_cross_chat_access_symlinks_and_empty_download(tmp_path: Path) -
         assert dst.read_bytes() == b"keep-me"
 
     asyncio.run(scenario())
+
+
+def test_upload_flood_wait_propagates_retry_after_seconds(tmp_path):
+    from telethon.errors import FloodWaitError
+    from telegram_service.errors import RateLimitedError
+    from telegram_service.protocol import make_error_response
+
+    sample = tmp_path / "f.bin"
+    sample.write_bytes(b"data")
+
+    class _FloodClient:
+        async def get_entity(self, target):
+            return type("E", (), {"id": 999})()
+
+        async def send_file(self, *args, **kwargs):
+            raise FloodWaitError(request=None, capture=17)
+
+    gw = TelethonGateway(_FloodClient(), "-100999")
+    with pytest.raises(RateLimitedError) as exc_info:
+        asyncio.run(gw.upload(str(sample), "f.bin"))
+    assert exc_info.value.retry_after_seconds == 17
+    env = make_error_response("r1", exc_info.value.code, exc_info.value.message, retry_after_seconds=17)
+    assert env["error"]["retry_after_seconds"] == 17

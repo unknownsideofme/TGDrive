@@ -64,7 +64,7 @@ class TelethonGateway:
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
-            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s") from exc
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
         except OSError as exc:
             raise NetworkFailureError(f"Network error resolving channel: {exc}") from exc
         return self._entity
@@ -99,7 +99,7 @@ class TelethonGateway:
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
-            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s") from exc
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
         except OSError as exc:
             raise NetworkFailureError(f"Upload network error: {exc}") from exc
         return _extract_file_info(str(entity.id), message)
@@ -133,7 +133,7 @@ class TelethonGateway:
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
-            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s") from exc
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
         except OSError as exc:
             raise NetworkFailureError(f"Download network error: {exc}") from exc
         finally:
@@ -146,7 +146,7 @@ class TelethonGateway:
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
-            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s") from exc
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
         except OSError as exc:
             raise NetworkFailureError(f"Metadata network error: {exc}") from exc
         return _extract_file_info(str(entity.id), message)
