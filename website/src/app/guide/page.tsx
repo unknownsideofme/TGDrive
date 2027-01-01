@@ -7,11 +7,15 @@ import { ISSUES_URL, QUARANTINE_COMMAND } from "@/data/site";
 import { getLatestRelease } from "@/lib/github-release";
 
 export const metadata: Metadata = {
-  title: "How to Use TGDrive — 4-Step Setup Guide",
+  title: "How to Use TGDrive — 4-Step macOS Setup Guide",
   description:
-    "Install macFUSE, get your Telegram API ID and API hash from my.telegram.org, and mount TGDrive in Finder in four steps.",
+    "Install macFUSE 5.x, get your Telegram API ID and API hash from my.telegram.org, and mount TGDrive in macOS Finder in four steps.",
+  alternates: {
+    canonical: "/guide/",
+  },
   openGraph: {
-    title: "How to Use TGDrive — 4-Step Setup",
+    url: "/guide/",
+    title: "How to Use TGDrive — 4-Step macOS Setup Guide",
     description:
       "Install macFUSE, grab your Telegram API credentials, and mount your private channel in Finder.",
     images: [{ url: "/assets/og-preview.png", width: 1200, height: 630, alt: "TGDrive" }],

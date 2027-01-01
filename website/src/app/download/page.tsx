@@ -10,10 +10,14 @@ import { getLatestRelease } from "@/lib/github-release";
 export async function generateMetadata(): Promise<Metadata> {
   const release = await getLatestRelease();
   return {
-    title: `Get TGDrive — Download ${release.version} for macOS`,
+    title: `Download TGDrive ${release.version} for macOS`,
     description: `Download TGDrive ${release.version} (.dmg) for macOS Apple Silicon with SHA-256 checksum fetched from GitHub Releases. Windows coming soon.`,
+    alternates: {
+      canonical: "/download/",
+    },
     openGraph: {
-      title: `Get TGDrive ${release.version} for macOS`,
+      url: "/download/",
+      title: `Download TGDrive ${release.version} for macOS`,
       description:
         "Direct GitHub Release download with verified SHA-256 checksum. Windows, Android, and iOS coming soon.",
       images: [{ url: "/assets/og-preview.png", width: 1200, height: 630, alt: "TGDrive" }],

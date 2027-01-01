@@ -1,3 +1,4 @@
+export const SITE_URL = "https://tgdrive.devs.surf";
 export const GITHUB_REPO = "unknownsideofme/TGDrive";
 export const REPO_URL = `https://github.com/${GITHUB_REPO}`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
