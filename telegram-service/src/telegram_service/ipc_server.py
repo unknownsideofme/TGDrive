@@ -43,6 +43,8 @@ class IpcServer:
         self._socket_path = socket_path
         self._gateway = gateway
         self._server: asyncio.AbstractServer | None = None
+        self._active_tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
+        self._transfers: dict[str, dict[str, Any]] = {}
 
     async def start(self) -> None:
         parent = os.path.dirname(self._socket_path)
@@ -79,7 +81,7 @@ class IpcServer:
         async with self._server:
             await self._server.serve_forever()
 
-    async def _dispatch(self, operation: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _dispatch(self, request_id: str, operation: str, payload: dict[str, Any]) -> dict[str, Any]:
         if operation == "upload":
             info = await self._gateway.upload(
                 _require_str(payload, "local_path"),
@@ -110,6 +112,17 @@ class IpcServer:
             )
             return {"exists": found}
 
+        if operation == "list_transfers":
+            return {"transfers": list(self._transfers.values())}
+
+        if operation == "cancel":
+            target_id = _require_str(payload, "target_request_id")
+            task = self._active_tasks.get(target_id)
+            if task is None or task.done():
+                return {"cancelled": False, "target_request_id": target_id}
+            task.cancel()
+            return {"cancelled": True, "target_request_id": target_id}
+
         raise InvalidRequestError(f"Unknown operation: {operation}")
 
     async def _handle_client(
@@ -132,8 +145,23 @@ class IpcServer:
                     try:
                         request_id = message.get("request_id") if isinstance(message.get("request_id"), str) else None
                         req_id, operation, payload = validate_request(message)
-                        result = await self._dispatch(operation, payload)
-                        response = make_success_response(req_id, result)
+                        if operation in ("upload", "download"):
+                            self._transfers[req_id] = {
+                                "request_id": req_id,
+                                "operation": operation,
+                                "bytes_done": 0,
+                                "bytes_total": int(payload.get("size", 0)) if isinstance(payload.get("size"), int) else 0,
+                            }
+                        task = asyncio.create_task(self._dispatch(req_id, operation, payload))
+                        self._active_tasks[req_id] = task
+                        try:
+                            result = await task
+                            response = make_success_response(req_id, result)
+                        except asyncio.CancelledError:
+                            response = make_error_response(req_id, "CANCELLED", "Operation cancelled")
+                        finally:
+                            self._active_tasks.pop(req_id, None)
+                            self._transfers.pop(req_id, None)
                     except ServiceError as exc:
                         retry_after = exc.retry_after_seconds if isinstance(exc, RateLimitedError) else None
                         response = make_error_response(

@@ -225,3 +225,61 @@ def test_ipc_server_hides_internal_exception_details() -> None:
             sock_dir.cleanup()
 
     asyncio.run(scenario())
+
+
+def test_ipc_server_lists_and_cancels_in_flight_upload(tmp_path):
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class SlowGateway(FakeGateway):
+        async def upload(self, local_path: str, filename: str) -> RemoteFileInfo:
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            raise AssertionError("should have been cancelled")
+
+    sock_path = str(Path("/tmp") / f"tgd-cancel-{os.getpid()}.sock")
+
+    async def _run() -> None:
+        server = IpcServer(sock_path, SlowGateway())
+        await server.start()
+        try:
+            r1, w1 = await asyncio.open_unix_connection(sock_path)
+            w1.write(encode_frame({
+                "version": 1,
+                "request_id": "slow-1",
+                "operation": "upload",
+                "payload": {"local_path": "/tmp/a", "filename": "a", "size": 99},
+            }))
+            await w1.drain()
+            await asyncio.wait_for(started.wait(), timeout=2)
+
+            r2, w2 = await asyncio.open_unix_connection(sock_path)
+            w2.write(encode_frame({"version": 1, "request_id": "lt", "operation": "list_transfers", "payload": {}}))
+            await w2.drain()
+            listed = await read_frame(r2)
+            assert listed is not None and listed["status"] == "success"
+            assert any(t["request_id"] == "slow-1" and t["bytes_total"] == 99 for t in listed["payload"]["transfers"])
+
+            w2.write(encode_frame({"version": 1, "request_id": "c1", "operation": "cancel", "payload": {"target_request_id": "slow-1"}}))
+            await w2.drain()
+            c_res = await read_frame(r2)
+            assert c_res is not None and c_res["payload"]["cancelled"] is True
+
+            w2.write(encode_frame({"version": 1, "request_id": "c2", "operation": "cancel", "payload": {"target_request_id": "missing"}}))
+            await w2.drain()
+            c_miss = await read_frame(r2)
+            assert c_miss is not None and c_miss["payload"]["cancelled"] is False
+            w2.close(); await w2.wait_closed()
+
+            resp1 = await asyncio.wait_for(read_frame(r1), timeout=2)
+            assert resp1 is not None and resp1["status"] == "error" and resp1["error"]["code"] == "CANCELLED"
+            assert cancelled.is_set()
+            w1.close(); await w1.wait_closed()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
