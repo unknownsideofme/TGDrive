@@ -258,8 +258,10 @@ TEST(FuseAdapterTest, symlinkReadlinkFsyncAndReadOnlyEdgeCases) {
 
     char tiny[6] = {};
     EXPECT_EQ(rwAdapter.readlink("/Docs/lnk", tiny, sizeof(tiny)), -ENAMETOOLONG);
-    char exact[12] = {};
+    char exact[12];
+    std::memset(exact, 'x', sizeof(exact));
     ASSERT_EQ(rwAdapter.readlink("/Docs/lnk", exact, sizeof(exact)), 0);
+    ASSERT_EQ(exact[sizeof(exact) - 1], '\0');
     EXPECT_STREQ(exact, "../bin/tool");
 
     EXPECT_EQ(service.readFile("/Docs/lnk", 0, 10).error(), tgdrive::FsError::InvalidPath);
