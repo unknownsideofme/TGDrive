@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import os
 import stat
 from typing import Any
 
-from .errors import InvalidRequestError, RateLimitedError, ServiceError
+from .errors import AuthRequiredError, InvalidRequestError, RateLimitedError, ServiceError
 
 logger = logging.getLogger(__name__)
 from .protocol import (
@@ -39,9 +40,10 @@ def _serialize_file_info(info: RemoteFileInfo) -> dict[str, Any]:
 
 
 class IpcServer:
-    def __init__(self, socket_path: str, gateway: StorageGateway) -> None:
+    def __init__(self, socket_path: str, gateway: StorageGateway, *, auth_token: str | None = None) -> None:
         self._socket_path = socket_path
         self._gateway = gateway
+        self._auth_token = auth_token
         self._server: asyncio.AbstractServer | None = None
         self._active_tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
         self._transfers: dict[str, dict[str, Any]] = {}
@@ -144,6 +146,11 @@ class IpcServer:
                 else:
                     try:
                         request_id = message.get("request_id") if isinstance(message.get("request_id"), str) else None
+                        if self._auth_token is not None:
+                            provided = message.get("auth_token")
+                            if not isinstance(provided, str) or not hmac.compare_digest(provided, self._auth_token):
+                                close_after = True
+                                raise AuthRequiredError("Invalid or missing IPC auth token")
                         req_id, operation, payload = validate_request(message)
                         if operation in ("upload", "download"):
                             self._transfers[req_id] = {
@@ -178,3 +185,32 @@ class IpcServer:
         finally:
             writer.close()
             await writer.wait_closed()
+
+
+class LoopbackIpcServer(IpcServer):
+    """Cross-platform 127.0.0.1 TCP IPC server guarded by a per-launch bearer token."""
+
+    def __init__(self, gateway: StorageGateway, auth_token: str, *, host: str = "127.0.0.1", port: int = 0) -> None:
+        if host != "127.0.0.1":
+            raise InvalidRequestError("LoopbackIpcServer must bind strictly to 127.0.0.1")
+        if not auth_token:
+            raise InvalidRequestError("LoopbackIpcServer requires a non-empty auth_token")
+        super().__init__("", gateway, auth_token=auth_token)
+        self._host = host
+        self._requested_port = port
+        self.bound_port: int = 0
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(
+            self._handle_client,
+            host=self._host,
+            port=self._requested_port,
+        )
+        sock = self._server.sockets[0]
+        self.bound_port = int(sock.getsockname()[1])
+
+    async def stop(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+            self._server = None

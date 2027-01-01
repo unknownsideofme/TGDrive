@@ -4,6 +4,12 @@
 #include <string>
 
 #include "telegram_drive/ipc/ipc_storage_backend.hpp"
+#include "telegram_drive/ipc/loopback_tcp_client.hpp"
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
 
 namespace {
 
@@ -152,6 +158,49 @@ TEST(IpcStorageBackendTest, rejectsWrongJsonFieldTypesWithoutThrowing) {
     EXPECT_EQ(ex.error(), tgdrive::StorageError::UnsupportedVersion);
 }
 
+
+TEST(LoopbackTcpClientTest, injectsAuthTokenAndRoundtripsOverLoopback) {
+    tgdrive::ipc::LoopbackTcpClient invalid(0, "");
+    EXPECT_EQ(invalid.sendRequest("{}").error(), tgdrive::StorageError::InvalidRequest);
+
+    const int srv = ::socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GE(srv, 0);
+    struct sockaddr_in addr {};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    ASSERT_EQ(::bind(srv, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)), 0);
+    ASSERT_EQ(::listen(srv, 1), 0);
+    socklen_t addrLen = sizeof(addr);
+    ASSERT_EQ(::getsockname(srv, reinterpret_cast<struct sockaddr*>(&addr), &addrLen), 0);
+    const std::uint16_t port = ntohs(addr.sin_port);
+
+    std::string received;
+    std::thread t([&] {
+        const int cli = ::accept(srv, nullptr, nullptr);
+        if (cli >= 0) {
+            std::uint32_t netLen = 0;
+            if (::recv(cli, &netLen, 4, MSG_WAITALL) == 4) {
+                const std::uint32_t len = ntohl(netLen);
+                received.resize(len);
+                (void)::recv(cli, received.data(), len, MSG_WAITALL);
+                const std::string reply = R"({"version":1,"request_id":"r1","status":"success","payload":{"exists":true}})";
+                const std::uint32_t rNet = htonl(static_cast<std::uint32_t>(reply.size()));
+                (void)::send(cli, &rNet, 4, 0);
+                (void)::send(cli, reply.data(), reply.size(), 0);
+            }
+            ::close(cli);
+        }
+        ::close(srv);
+    });
+
+    tgdrive::ipc::LoopbackTcpClient client(port, "tok-xyz", std::chrono::milliseconds(500));
+    const auto res = client.sendRequest(R"({"version":1,"request_id":"r1"})");
+    t.join();
+
+    ASSERT_TRUE(res.hasValue());
+    EXPECT_NE(received.find(R"("auth_token":"tok-xyz")"), std::string::npos);
+}
 
 TEST(IpcStorageBackendTest, parsesRetryAfterSecondsOnRateLimitedError) {
     class RateLimitTransport final : public tgdrive::ipc::IIpcTransport {

@@ -1,3 +1,4 @@
+import pytest
 import asyncio
 import os
 import stat
@@ -279,6 +280,41 @@ def test_ipc_server_lists_and_cancels_in_flight_upload(tmp_path):
             assert resp1 is not None and resp1["status"] == "error" and resp1["error"]["code"] == "CANCELLED"
             assert cancelled.is_set()
             w1.close(); await w1.wait_closed()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_loopback_ipc_server_enforces_token_and_loopback_host():
+    from telegram_service.errors import InvalidRequestError
+    from telegram_service.ipc_server import LoopbackIpcServer
+
+    with pytest.raises(InvalidRequestError):
+        LoopbackIpcServer(FakeGateway(), "tok", host="0.0.0.0")
+    with pytest.raises(InvalidRequestError):
+        LoopbackIpcServer(FakeGateway(), "")
+
+    async def _run() -> None:
+        server = LoopbackIpcServer(FakeGateway(), "secret-token")
+        await server.start()
+        try:
+            assert server.bound_port > 0
+            # Missing token -> AUTH_REQUIRED
+            r, w = await asyncio.open_connection("127.0.0.1", server.bound_port)
+            w.write(encode_frame({"version": 1, "request_id": "r1", "operation": "exists", "payload": {"chat_id": "1", "message_id": "2"}}))
+            await w.drain()
+            bad = await read_frame(r)
+            w.close(); await w.wait_closed()
+            assert bad is not None and bad["error"]["code"] == "AUTH_REQUIRED"
+
+            # Valid token -> success
+            r, w = await asyncio.open_connection("127.0.0.1", server.bound_port)
+            w.write(encode_frame({"version": 1, "request_id": "r2", "auth_token": "secret-token", "operation": "exists", "payload": {"chat_id": "1", "message_id": "2"}}))
+            await w.drain()
+            ok = await read_frame(r)
+            w.close(); await w.wait_closed()
+            assert ok is not None and ok["status"] == "success"
         finally:
             await server.stop()
 
