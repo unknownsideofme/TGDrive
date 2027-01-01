@@ -152,4 +152,23 @@ TEST(IpcStorageBackendTest, rejectsWrongJsonFieldTypesWithoutThrowing) {
     EXPECT_EQ(ex.error(), tgdrive::StorageError::UnsupportedVersion);
 }
 
+
+TEST(IpcStorageBackendTest, parsesRetryAfterSecondsOnRateLimitedError) {
+    class RateLimitTransport final : public tgdrive::ipc::IIpcTransport {
+    public:
+        tgdrive::StorageResult<std::string> sendRequest(const std::string&) override {
+            return tgdrive::StorageResult<std::string>::ok(
+                R"({"version":1,"request_id":"r1","status":"error","error":{"code":"RATE_LIMITED","message":"wait","retry_after_seconds":12}})"
+            );
+        }
+    } transport;
+
+    tgdrive::ipc::IpcStorageBackend backend(transport, [] { return "r1"; });
+    const auto res = backend.upload(tgdrive::UploadRequest{"/tmp/a", "a", 1});
+    ASSERT_FALSE(res.hasValue());
+    EXPECT_EQ(res.error(), tgdrive::StorageError::RateLimited);
+    ASSERT_TRUE(res.retryAfterSeconds().has_value());
+    EXPECT_EQ(*res.retryAfterSeconds(), 12U);
+}
+
 }  // namespace

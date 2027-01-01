@@ -116,14 +116,16 @@ int main(int argc, char* argv[]) {
                             task.sha256,
                             res.sizeBytes
                         );
+                        (void)servicePtr->feedPendingUploads(64);
                     }
                 },
                 [&](const tgdrive::UploadTask& task, tgdrive::StorageError, const std::string& msg) {
                     if (servicePtr != nullptr) {
                         servicePtr->recordUploadFailed(task.fileId, msg);
+                        (void)servicePtr->feedPendingUploads(64);
                     }
                 },
-                tgdrive::storage::UploadManagerConfig{.maxQueueSize = 4096},
+                tgdrive::storage::UploadManagerConfig{.workerCount = 4, .maxQueueSize = 4096},
                 [&](const tgdrive::UploadTask& task) {
                     return servicePtr != nullptr && servicePtr->isFileDeleted(task.fileId);
                 }

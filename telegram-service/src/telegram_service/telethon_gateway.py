@@ -64,7 +64,7 @@ class TelethonGateway:
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
-            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s") from exc
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
         except OSError as exc:
             raise NetworkFailureError(f"Network error resolving channel: {exc}") from exc
         return self._entity
@@ -89,17 +89,18 @@ class TelethonGateway:
         if os.path.islink(local_path) or not os.path.isfile(local_path):
             raise InvalidRequestError(f"Local file does not exist or is a symlink: {local_path}")
         entity = await self._resolve_channel()
+        send_kwargs: dict[str, Any] = {
+            "force_document": True,
+            "attributes": [DocumentAttributeFilename(os.path.basename(filename))],
+        }
+        if os.path.getsize(local_path) >= 10 * 1024 * 1024:
+            send_kwargs["part_size_kb"] = 512
         try:
-            message = await self._client.send_file(
-                entity,
-                local_path,
-                force_document=True,
-                attributes=[DocumentAttributeFilename(os.path.basename(filename))],
-            )
+            message = await self._client.send_file(entity, local_path, **send_kwargs)
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
-            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s") from exc
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
         except OSError as exc:
             raise NetworkFailureError(f"Upload network error: {exc}") from exc
         return _extract_file_info(str(entity.id), message)
@@ -133,7 +134,7 @@ class TelethonGateway:
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
-            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s") from exc
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
         except OSError as exc:
             raise NetworkFailureError(f"Download network error: {exc}") from exc
         finally:
@@ -146,7 +147,7 @@ class TelethonGateway:
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
-            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s") from exc
+            raise RateLimitedError(f"Telegram rate limit: retry after {exc.seconds}s", retry_after_seconds=max(0, int(exc.seconds))) from exc
         except OSError as exc:
             raise NetworkFailureError(f"Metadata network error: {exc}") from exc
         return _extract_file_info(str(entity.id), message)

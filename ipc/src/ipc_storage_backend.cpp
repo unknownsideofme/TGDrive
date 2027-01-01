@@ -66,7 +66,11 @@ StorageResult<json> callOperation(
         const std::string message = (err.contains("message") && err["message"].is_string())
             ? err["message"].get<std::string>()
             : "Unknown remote error";
-        return StorageResult<json>::fail(IpcStorageBackend::mapErrorCode(code), message);
+        std::optional<std::uint64_t> retryAfter;
+        if (err.contains("retry_after_seconds") && err["retry_after_seconds"].is_number_unsigned()) {
+            retryAfter = err["retry_after_seconds"].get<std::uint64_t>();
+        }
+        return StorageResult<json>::fail(IpcStorageBackend::mapErrorCode(code), message, retryAfter);
     }
     if (status != "success" || !response.contains("payload") || !response["payload"].is_object()) {
         return StorageResult<json>::fail(StorageError::IpcError, "Malformed IPC response envelope");
@@ -122,7 +126,7 @@ StorageResult<UploadResult> IpcStorageBackend::upload(const UploadRequest& reque
         }
     );
     if (!payload.hasValue()) {
-        return StorageResult<UploadResult>::fail(payload.error(), payload.message());
+        return StorageResult<UploadResult>::fail(payload.error(), payload.message(), payload.retryAfterSeconds());
     }
 
     const json& obj = payload.value();
@@ -154,7 +158,7 @@ StorageResult<DownloadResult> IpcStorageBackend::download(const DownloadRequest&
         }
     );
     if (!payload.hasValue()) {
-        return StorageResult<DownloadResult>::fail(payload.error(), payload.message());
+        return StorageResult<DownloadResult>::fail(payload.error(), payload.message(), payload.retryAfterSeconds());
     }
 
     const json& obj = payload.value();
@@ -175,7 +179,7 @@ StorageResult<RemoteFileMetadata> IpcStorageBackend::getMetadata(const RemoteFil
         }
     );
     if (!payload.hasValue()) {
-        return StorageResult<RemoteFileMetadata>::fail(payload.error(), payload.message());
+        return StorageResult<RemoteFileMetadata>::fail(payload.error(), payload.message(), payload.retryAfterSeconds());
     }
 
     const json& obj = payload.value();
@@ -201,7 +205,7 @@ StorageResult<bool> IpcStorageBackend::exists(const RemoteFileId& id) {
         }
     );
     if (!payload.hasValue()) {
-        return StorageResult<bool>::fail(payload.error(), payload.message());
+        return StorageResult<bool>::fail(payload.error(), payload.message(), payload.retryAfterSeconds());
     }
 
     const json& obj = payload.value();

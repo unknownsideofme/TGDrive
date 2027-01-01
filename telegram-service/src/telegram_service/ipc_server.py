@@ -8,7 +8,7 @@ import os
 import stat
 from typing import Any
 
-from .errors import InvalidRequestError, ServiceError
+from .errors import InvalidRequestError, RateLimitedError, ServiceError
 
 logger = logging.getLogger(__name__)
 from .protocol import (
@@ -135,7 +135,10 @@ class IpcServer:
                         result = await self._dispatch(operation, payload)
                         response = make_success_response(req_id, result)
                     except ServiceError as exc:
-                        response = make_error_response(request_id, exc.code, exc.message)
+                        retry_after = exc.retry_after_seconds if isinstance(exc, RateLimitedError) else None
+                        response = make_error_response(
+                            request_id, exc.code, exc.message, retry_after_seconds=retry_after
+                        )
                     except Exception:  # noqa: BLE001 - avoid leaking internal details over IPC
                         logger.exception("Unhandled IPC request error")
                         response = make_error_response(request_id, "INTERNAL_ERROR", "Internal server error")

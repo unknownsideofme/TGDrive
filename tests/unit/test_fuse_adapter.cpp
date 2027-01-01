@@ -246,7 +246,7 @@ TEST(FuseAdapterTest, symlinkReadlinkFsyncAndReadOnlyEdgeCases) {
 
     ASSERT_EQ(rwAdapter.mkdir("/Docs", 0755), 0);
     EXPECT_EQ(rwAdapter.symlink("target", "/Missing/lnk"), -ENOENT);
-    EXPECT_EQ(rwAdapter.symlink(std::string(4097, 'x').c_str(), "/Docs/huge"), -EINVAL);
+    EXPECT_EQ(rwAdapter.symlink(std::string(1025, 'x').c_str(), "/Docs/huge"), -EINVAL);
     EXPECT_FALSE(service.createSymlink(std::string_view("a\0b", 3), "/Docs/nul").hasValue());
     ASSERT_EQ(rwAdapter.symlink("../bin/tool", "/Docs/lnk"), 0);
     EXPECT_EQ(rwAdapter.symlink("other", "/Docs/lnk"), -EEXIST);
@@ -257,8 +257,12 @@ TEST(FuseAdapterTest, symlinkReadlinkFsyncAndReadOnlyEdgeCases) {
     EXPECT_EQ(rwAdapter.readlink("/Docs", emptyBuf, sizeof(emptyBuf)), -EINVAL);
 
     char tiny[6] = {};
-    ASSERT_EQ(rwAdapter.readlink("/Docs/lnk", tiny, sizeof(tiny)), 0);
-    EXPECT_STREQ(tiny, "../bi");
+    EXPECT_EQ(rwAdapter.readlink("/Docs/lnk", tiny, sizeof(tiny)), -ENAMETOOLONG);
+    char exact[12];
+    std::memset(exact, 'x', sizeof(exact));
+    ASSERT_EQ(rwAdapter.readlink("/Docs/lnk", exact, sizeof(exact)), 0);
+    ASSERT_EQ(exact[sizeof(exact) - 1], '\0');
+    EXPECT_STREQ(exact, "../bin/tool");
 
     EXPECT_EQ(service.readFile("/Docs/lnk", 0, 10).error(), tgdrive::FsError::InvalidPath);
     EXPECT_EQ(rwAdapter.chmod("/Docs/lnk", 0600, nullptr), 0);

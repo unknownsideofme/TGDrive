@@ -1,7 +1,7 @@
 #include "telegram_drive/metadata/database.hpp"
 
 #include <sqlite3.h>
-#include <sys/stat.h>
+#include "telegram_drive/platform.hpp"
 
 #include <limits>
 #include <stdexcept>
@@ -127,9 +127,9 @@ Database::Database(const std::string& path) {
     exec("PRAGMA busy_timeout = 5000;");
 
     if (path != ":memory:") {
-        ::chmod(path.c_str(), 0600);
-        ::chmod((path + "-wal").c_str(), 0600);
-        ::chmod((path + "-shm").c_str(), 0600);
+        tgdrive::platform::restrictiveChmod(path, 0600);
+        tgdrive::platform::restrictiveChmod(path + "-wal", 0600);
+        tgdrive::platform::restrictiveChmod(path + "-shm", 0600);
     }
 }
 

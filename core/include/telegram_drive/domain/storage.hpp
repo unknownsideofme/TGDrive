@@ -22,8 +22,12 @@ template <typename T>
 class StorageResult {
 public:
     static StorageResult ok(T value) { return StorageResult(std::move(value)); }
-    static StorageResult fail(StorageError error, std::string message = {}) {
-        return StorageResult(error, std::move(message));
+    static StorageResult fail(
+        StorageError error,
+        std::string message = {},
+        std::optional<std::uint64_t> retryAfterSeconds = std::nullopt
+    ) {
+        return StorageResult(error, std::move(message), retryAfterSeconds);
     }
 
     [[nodiscard]] bool hasValue() const noexcept {
@@ -35,16 +39,24 @@ public:
     [[nodiscard]] const std::string& message() const {
         return std::get<Failure>(state_).message;
     }
+    [[nodiscard]] std::optional<std::uint64_t> retryAfterSeconds() const {
+        return std::get<Failure>(state_).retryAfterSeconds;
+    }
 
 private:
     struct Failure {
         StorageError code;
         std::string message;
+        std::optional<std::uint64_t> retryAfterSeconds;
     };
 
     explicit StorageResult(T value) : state_(std::move(value)) {}
-    StorageResult(StorageError error, std::string message)
-        : state_(Failure{error, std::move(message)}) {}
+    StorageResult(
+        StorageError error,
+        std::string message,
+        std::optional<std::uint64_t> retryAfterSeconds
+    )
+        : state_(Failure{error, std::move(message), retryAfterSeconds}) {}
 
     std::variant<T, Failure> state_;
 };

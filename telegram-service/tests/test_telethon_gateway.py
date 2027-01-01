@@ -147,3 +147,28 @@ def test_rejects_cross_chat_access_symlinks_and_empty_download(tmp_path: Path) -
         assert dst.read_bytes() == b"keep-me"
 
     asyncio.run(scenario())
+
+
+def test_upload_uses_512kb_part_size_for_large_files(tmp_path):
+    small = tmp_path / "small.bin"
+    small.write_bytes(b"x" * 16)
+    large = tmp_path / "large.bin"
+    with large.open("wb") as f:
+        f.truncate(10 * 1024 * 1024)
+
+    seen_kwargs: list[dict] = []
+
+    class _SpyClient:
+        async def get_entity(self, target):
+            return type("E", (), {"id": 999})()
+
+        async def send_file(self, entity, path, **kwargs):
+            seen_kwargs.append(kwargs)
+            doc = type("D", (), {"id": 1, "size": 16})()
+            return type("M", (), {"id": 1, "document": doc, "date": None})()
+
+    gw = TelethonGateway(_SpyClient(), "-100999")
+    asyncio.run(gw.upload(str(small), "small.bin"))
+    asyncio.run(gw.upload(str(large), "large.bin"))
+    assert "part_size_kb" not in seen_kwargs[0]
+    assert seen_kwargs[1]["part_size_kb"] == 512
