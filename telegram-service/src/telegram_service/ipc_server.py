@@ -114,6 +114,12 @@ class IpcServer:
             )
             return {"exists": found}
 
+        if operation == "delete":
+            deleted = await self._gateway.delete(
+                _require_str(payload, "chat_id"),
+                _require_str(payload, "message_id"),
+            )
+            return {"deleted": deleted}
         if operation == "list_transfers":
             return {"transfers": list(self._transfers.values())}
 
