@@ -53,6 +53,7 @@ target_link_libraries(tgdrive_storage PUBLIC tgdrive_core)
 if(NOT WIN32)
     add_library(tgdrive_ipc
         ipc/src/unix_socket_client.cpp
+        ipc/src/loopback_tcp_client.cpp
         ipc/src/ipc_storage_backend.cpp
     )
     target_include_directories(tgdrive_ipc PUBLIC ipc/include)
