@@ -1,24 +1,8 @@
-export const REPO_URL = "https://github.com/unknownsideofme/TGDrive";
+export const GITHUB_REPO = "unknownsideofme/TGDrive";
+export const REPO_URL = `https://github.com/${GITHUB_REPO}`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const ISSUES_URL = `${REPO_URL}/issues`;
-
-export const RELEASE = {
-  version: "v0.7.3",
-  tagUrl: `${RELEASES_URL}/tag/v0.7.3`,
-  dmg: {
-    label: "macOS Disk Image (.dmg)",
-    size: "17 MB",
-    url: `${RELEASES_URL}/download/v0.7.3/TGDrive-macos-arm64.dmg`,
-    sha256: "22d1a4ea98a4978e82d184c5de54b024da10bee4d694b57f87f1c7c883184131",
-  },
-  zip: {
-    label: "macOS Archive (.zip)",
-    size: "16 MB",
-    url: `${RELEASES_URL}/download/v0.7.3/TGDrive-macos-arm64.zip`,
-    sha256: "bc9153c5bbc58813566aba2a138bf5404cc9ead60ed23b850ab05c5fb4ab836f",
-  },
-  quarantineCommand: "xattr -dr com.apple.quarantine /Applications/TGDrive.app",
-} as const;
+export const QUARANTINE_COMMAND = "xattr -dr com.apple.quarantine /Applications/TGDrive.app";
 
 export const SPECS = [
   { label: "Operating System", value: "macOS 14 or newer" },
@@ -96,7 +80,7 @@ export const FLOW_STEPS = [
   {
     num: "02",
     title: "Drag TGDrive.app & Clear Quarantine",
-    desc: "Copy the app to Applications and run the one-line xattr command once for v0.7.3.",
+    desc: "Copy the app to Applications and run the one-line xattr command once for ad-hoc builds.",
     tag: "Once",
   },
   {
@@ -120,16 +104,11 @@ export const PRICING_LEFT_ITEMS = [
   "Native macOS Apple Silicon app (MIT License)",
 ] as const;
 
-export const PRICING_CARD_ITEMS = [
-  "TGDrive-macos-arm64.dmg (17 MB)",
-  "TGDrive-macos-arm64.zip (16 MB)",
-  "SHA-256 checksums published with release",
-  "No Python, Homebrew, or git clone needed",
-] as const;
-
-export const PLATFORMS = [
-  { name: "macOS (Apple Silicon)", status: "Available · v0.7.3", live: true },
-  { name: "Windows", status: "Coming soon", live: false },
-  { name: "Android", status: "Coming soon", live: false },
-  { name: "iOS", status: "Coming soon", live: false },
-] as const;
+export function getPlatforms(version: string) {
+  return [
+    { name: "macOS (Apple Silicon)", status: `Available · ${version}`, live: true },
+    { name: "Windows", status: "Coming soon", live: false },
+    { name: "Android", status: "Coming soon", live: false },
+    { name: "iOS", status: "Coming soon", live: false },
+  ] as const;
+}

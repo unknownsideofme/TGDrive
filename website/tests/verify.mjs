@@ -91,4 +91,15 @@ for (const m of styles.matchAll(/font-size:\s*([0-9.]+)rem/g)) {
   assert.ok(Number(m[1]) >= 0.8125, `small font-size ${m[1]}rem found (#13)`);
 }
 
+
+// Ensure release version/checksums are fetched from GitHub, not hardcoded in site.ts
+const siteData = fs.readFileSync(path.join(root, "src/data/site.ts"), "utf8");
+assert.doesNotMatch(siteData, /[a-f0-9]{64}/i, "site.ts must not hardcode SHA-256 checksums");
+assert.doesNotMatch(siteData, /v\d+\.\d+\.\d+/, "site.ts must not hardcode release versions");
+
+// Verify fetched GitHub release data landed in exported download page
+const downloadHtml = fs.readFileSync(path.join(outDir, "download/index.html"), "utf8");
+assert.match(downloadHtml, /releases\/download\/v\d+\.\d+\.\d+\/TGDrive-macos-arm64\.dmg/, "download page missing fetched DMG URL");
+assert.match(downloadHtml, /[a-f0-9]{64}/, "download page missing fetched SHA-256 checksum");
+
 console.log(`PASS: Next.js build (${pages.length} routes + 404), React/TS security checks, and 17-point CSS assertions passed.`);

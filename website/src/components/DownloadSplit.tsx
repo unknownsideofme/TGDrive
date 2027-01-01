@@ -1,9 +1,18 @@
 import Link from "next/link";
 import { Check } from "lucide-react";
 import { RevealGroup } from "@/components/RevealGroup";
-import { PLATFORMS, PRICING_CARD_ITEMS, PRICING_LEFT_ITEMS, RELEASE } from "@/data/site";
+import { getPlatforms, PRICING_LEFT_ITEMS } from "@/data/site";
+import type { ReleaseInfo } from "@/lib/github-release";
 
-export function DownloadSplit() {
+export function DownloadSplit({ release }: { release: ReleaseInfo }) {
+  const platforms = getPlatforms(release.version);
+  const cardItems = [
+    `${release.dmg.name} (${release.dmg.sizeLabel})`,
+    `${release.zip.name} (${release.zip.sizeLabel})`,
+    "SHA-256 checksums fetched from GitHub",
+    "No Python, Homebrew, or git clone needed",
+  ];
+
   return (
     <section className="pricing-section" aria-labelledby="download-split-heading">
       <div className="container pricing-grid">
@@ -21,7 +30,7 @@ export function DownloadSplit() {
             ))}
           </ul>
           <div className="platform-pills" aria-label="Platform availability">
-            {PLATFORMS.map((p) => (
+            {platforms.map((p) => (
               <span key={p.name} className={"platform-pill" + (p.live ? " is-live" : "")}>
                 <strong>{p.name}</strong> · {p.status}
               </span>
@@ -31,13 +40,13 @@ export function DownloadSplit() {
 
         <RevealGroup>
           <div className="price-card">
-            <div className="price-card-label">TGDrive {RELEASE.version} · Apple Silicon</div>
+            <div className="price-card-label">TGDrive {release.version} · Apple Silicon</div>
             <div className="price-amount">
               <span className="price-big mono">$0</span>
               <span className="price-unit">/mo</span>
             </div>
             <ul className="pricing-checklist">
-              {PRICING_CARD_ITEMS.map((item) => (
+              {cardItems.map((item) => (
                 <li key={item}>
                   <Check size={16} className="check-dot" aria-hidden="true" />
                   <span>{item}</span>
@@ -46,11 +55,11 @@ export function DownloadSplit() {
             </ul>
             <a
               className="btn btn-teal btn-full"
-              href={RELEASE.dmg.url}
+              href={release.dmg.url}
               target="_blank"
               rel="noopener noreferrer"
             >
-              Download .dmg ({RELEASE.version}) →
+              Download .dmg ({release.version}) →
             </a>
             <div className="price-sub-row">
               Need checksums or .zip? <Link href="/download/">View all downloads</Link>

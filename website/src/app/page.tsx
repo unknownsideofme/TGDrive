@@ -5,9 +5,11 @@ import { DownloadSplit } from "@/components/DownloadSplit";
 import { HeroStage } from "@/components/HeroStage";
 import { OwnershipOverview } from "@/components/OwnershipOverview";
 import { RevealGroup } from "@/components/RevealGroup";
-import { RELEASE } from "@/data/site";
+import { getLatestRelease } from "@/lib/github-release";
 
-export default function HomePage() {
+export default async function HomePage() {
+  const release = await getLatestRelease();
+
   return (
     <>
       <section className="hero">
@@ -24,13 +26,16 @@ export default function HomePage() {
                 channel—never shared, never billed.
               </p>
               <div className="btn-row btn-row-center">
-                <Link className="btn btn-white" href="/download/">
-                  Get the App
+                <Link className="btn btn-dark" href="/download/">
+                  Download for macOS
                 </Link>
                 <Link className="btn btn-ghost" href="/guide/">
                   How to Use
                 </Link>
               </div>
+              <p className="hero-platform-note">
+                Coming soon for Windows and mobile devices (Android &amp; iOS).
+              </p>
             </RevealGroup>
           </div>
 
@@ -41,7 +46,7 @@ export default function HomePage() {
               <strong>Free Cloud Storage</strong>
               Stored only in your private Telegram.
             </div>
-            <span className="mit-badge mono">{RELEASE.version} · MIT</span>
+            <span className="mit-badge mono">{release.version} · MIT</span>
           </div>
         </div>
       </section>
@@ -52,7 +57,7 @@ export default function HomePage() {
 
       <DailyFlow />
 
-      <DownloadSplit />
+      <DownloadSplit release={release} />
 
       <section className="quote-section" aria-label="Product philosophy">
         <div className="container">

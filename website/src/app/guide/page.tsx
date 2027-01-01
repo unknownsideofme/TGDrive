@@ -3,7 +3,8 @@ import Link from "next/link";
 import { CodeRow } from "@/components/CodeRow";
 import { RevealGroup } from "@/components/RevealGroup";
 import { StepCard } from "@/components/StepCard";
-import { ISSUES_URL, RELEASE } from "@/data/site";
+import { ISSUES_URL, QUARANTINE_COMMAND } from "@/data/site";
+import { getLatestRelease } from "@/lib/github-release";
 
 export const metadata: Metadata = {
   title: "How to Use TGDrive — 4-Step Setup Guide",
@@ -24,7 +25,9 @@ export const metadata: Metadata = {
   },
 };
 
-export default function GuidePage() {
+export default async function GuidePage() {
+  const release = await getLatestRelease();
+
   return (
     <>
       <section className="page-hero">
@@ -72,10 +75,10 @@ export default function GuidePage() {
                 <p>
                   Drag <code>TGDrive.app</code> from the{" "}
                   <Link href="/download/">downloaded disk image</Link> into{" "}
-                  <code>Applications</code>. Because <code>{RELEASE.version}</code> is ad-hoc
+                  <code>Applications</code>. Because <code>{release.version}</code> is ad-hoc
                   signed, run this once in Terminal so macOS lets it launch:
                 </p>
-                <CodeRow value={RELEASE.quarantineCommand} label="Copy" />
+                <CodeRow value={QUARANTINE_COMMAND} label="Copy" />
               </StepCard>
 
               <StepCard number={3} title="Get your Telegram API ID and API Hash">

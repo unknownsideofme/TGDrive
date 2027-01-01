@@ -4,21 +4,21 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
-import { RELEASE, REPO_URL } from "@/data/site";
+import { REPO_URL } from "@/data/site";
 
 function norm(path: string): string {
   if (!path) return "/";
   return path.endsWith("/") ? path : `${path}/`;
 }
 
-export function SiteHeader() {
+export function SiteHeader({ version }: { version: string }) {
   const pathname = norm(usePathname() || "/");
   const [open, setOpen] = useState(false);
 
   return (
     <>
       <div className="announce-bar">
-        <span>{RELEASE.version} for Apple Silicon is available now</span>
+        <span>{version} for Apple Silicon is available now</span>
         <Link href="/download/">Get the App →</Link>
       </div>
 

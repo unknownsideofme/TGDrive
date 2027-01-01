@@ -266,6 +266,28 @@ pre,
   box-shadow: var(--shadow-soft);
 }
 
+.btn-dark {
+  background: linear-gradient(180deg, #2B3431 0%, #1C2321 100%);
+  color: var(--cream-50);
+  box-shadow:
+    0 2px 10px rgba(28, 35, 33, 0.16),
+    0 12px 26px -10px rgba(28, 35, 33, 0.32);
+}
+
+.btn-dark:hover {
+  background: linear-gradient(180deg, #34403C 0%, #222B28 100%);
+  color: #FFFFFF;
+  box-shadow:
+    0 4px 14px rgba(28, 35, 33, 0.20),
+    0 16px 32px -10px rgba(28, 35, 33, 0.38);
+}
+
+.hero-platform-note {
+  margin: 0.9rem auto 0;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+
 .btn-teal {
   background: linear-gradient(180deg, var(--teal-300) 0%, var(--teal-400) 100%);
   color: var(--ink-900);

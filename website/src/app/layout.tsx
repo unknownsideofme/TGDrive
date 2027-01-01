@@ -4,6 +4,7 @@ import { Inter, JetBrains_Mono, Newsreader } from "next/font/google";
 import { MotionShell } from "@/components/MotionShell";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
+import { getLatestRelease } from "@/lib/github-release";
 import "@/styles/tokens.css";
 import "@/styles/globals.css";
 
@@ -64,7 +65,9 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const release = await getLatestRelease();
+
   return (
     <html lang="en" className={fontVars}>
       <body>
@@ -72,7 +75,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <a className="skip-link" href="#main">
             Skip to content
           </a>
-          <SiteHeader />
+          <SiteHeader version={release.version} />
           <main id="main">{children}</main>
           <SiteFooter />
         </MotionShell>
