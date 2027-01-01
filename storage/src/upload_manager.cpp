@@ -18,8 +18,9 @@ UploadManager::UploadManager(
       onFailed_(std::move(onFailed)),
       config_(config),
       shouldSkip_(std::move(shouldSkip)),
-      sleepFn_(sleepFn ? std::move(sleepFn) : [](std::chrono::milliseconds d) {
-          std::this_thread::sleep_for(d);
+      sleepFn_(sleepFn ? std::move(sleepFn) : [this](std::chrono::milliseconds d) {
+          std::unique_lock<std::mutex> lock(mutex_);
+          cv_.wait_for(lock, d, [this] { return stopping_; });
       }) {
     const std::size_t count = std::max<std::size_t>(1, config_.workerCount);
     workers_.reserve(count);
@@ -150,7 +151,13 @@ void UploadManager::processTask(const UploadTask& task) {
             std::lock_guard<std::mutex> lock(mutex_);
             if (stopping_) break;
         }
-        sleepFn_(computeBackoff(attempt));
+        auto delay = computeBackoff(attempt);
+        if (lastError == StorageError::RateLimited && result.retryAfterSeconds().has_value()) {
+            constexpr std::uint64_t kMaxRetryAfterSec = 3600;
+            const auto sec = std::min<std::uint64_t>(*result.retryAfterSeconds(), kMaxRetryAfterSec);
+            delay = std::max(delay, std::chrono::milliseconds(sec * 1000ULL));
+        }
+        sleepFn_(delay);
     }
 
     if (onFailed_) {

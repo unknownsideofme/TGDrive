@@ -277,4 +277,54 @@ TEST(VirtualFsWriteFlowTest, writesReadsLocallyDeduplicatesFlushAndCommitsUpload
     EXPECT_EQ(record->sha256->size(), 64U);
 }
 
+
+TEST(UploadManagerTest, honorsRateLimitRetryAfterSeconds) {
+    struct FloodBackend final : public tgdrive::IStorageBackend {
+        int calls = 0;
+        tgdrive::StorageResult<tgdrive::UploadResult> upload(const tgdrive::UploadRequest& req) override {
+            if (++calls == 1) {
+                return tgdrive::StorageResult<tgdrive::UploadResult>::fail(
+                    tgdrive::StorageError::RateLimited, "flood wait", 15
+                );
+            }
+            return tgdrive::StorageResult<tgdrive::UploadResult>::ok(tgdrive::UploadResult{
+                .id = tgdrive::RemoteFileId{"-1", "2"},
+                .documentId = "d2",
+                .sizeBytes = req.sizeBytes,
+                .uploadedAtEpochSec = 100,
+            });
+        }
+        tgdrive::StorageResult<tgdrive::DownloadResult> download(const tgdrive::DownloadRequest&) override {
+            return tgdrive::StorageResult<tgdrive::DownloadResult>::fail(tgdrive::StorageError::NotFound);
+        }
+        tgdrive::StorageResult<tgdrive::RemoteFileMetadata> getMetadata(const tgdrive::RemoteFileId&) override {
+            return tgdrive::StorageResult<tgdrive::RemoteFileMetadata>::fail(tgdrive::StorageError::NotFound);
+        }
+        tgdrive::StorageResult<bool> exists(const tgdrive::RemoteFileId&) override {
+            return tgdrive::StorageResult<bool>::ok(false);
+        }
+    } backend;
+
+    std::vector<std::chrono::milliseconds> sleeps;
+    std::mutex sleepMu;
+    int uploaded = 0;
+    tgdrive::storage::UploadManager mgr(
+        backend,
+        [&](const tgdrive::UploadTask&, const tgdrive::UploadResult&) { ++uploaded; },
+        [](const tgdrive::UploadTask&, tgdrive::StorageError, const std::string&) {},
+        tgdrive::storage::UploadManagerConfig{.workerCount = 1, .maxRetries = 2},
+        {},
+        [&](std::chrono::milliseconds d) {
+            std::lock_guard<std::mutex> lock(sleepMu);
+            sleeps.push_back(d);
+        }
+    );
+
+    ASSERT_TRUE(mgr.enqueue(tgdrive::UploadTask{"f1", "/tmp/1", "1", 1, "sha"}));
+    mgr.waitForIdle();
+    EXPECT_EQ(uploaded, 1);
+    ASSERT_EQ(sleeps.size(), 1U);
+    EXPECT_GE(sleeps[0].count(), 15000);
+}
+
 }  // namespace

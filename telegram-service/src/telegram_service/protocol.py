@@ -76,10 +76,19 @@ def make_success_response(request_id: str, payload: dict[str, Any]) -> dict[str,
     }
 
 
-def make_error_response(request_id: str | None, code: str, message: str) -> dict[str, Any]:
+def make_error_response(
+    request_id: str | None,
+    code: str,
+    message: str,
+    *,
+    retry_after_seconds: int | None = None,
+) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if retry_after_seconds is not None and retry_after_seconds >= 0:
+        error["retry_after_seconds"] = retry_after_seconds
     return {
         "version": PROTOCOL_VERSION,
         "request_id": request_id or "",
         "status": "error",
-        "error": {"code": code, "message": message},
+        "error": error,
     }
