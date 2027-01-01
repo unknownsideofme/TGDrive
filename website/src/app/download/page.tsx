@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AppleIcon } from "@/components/AppleIcon";
 import { CodeRow } from "@/components/CodeRow";
 import { RevealGroup } from "@/components/RevealGroup";
 import { getPlatforms, ISSUES_URL, QUARANTINE_COMMAND, SPECS } from "@/data/site";
@@ -61,6 +62,7 @@ export default async function DownloadPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                   >
+                    <AppleIcon size={15} />
                     Download .dmg
                   </a>
                   <Link className="btn btn-ghost" href="/guide/">

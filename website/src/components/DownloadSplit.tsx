@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Check } from "lucide-react";
+import { AppleIcon } from "@/components/AppleIcon";
 import { RevealGroup } from "@/components/RevealGroup";
 import { getPlatforms, PRICING_LEFT_ITEMS } from "@/data/site";
 import type { ReleaseInfo } from "@/lib/github-release";
@@ -59,6 +60,7 @@ export function DownloadSplit({ release }: { release: ReleaseInfo }) {
               target="_blank"
               rel="noopener noreferrer"
             >
+              <AppleIcon size={15} />
               Download .dmg ({release.version}) →
             </a>
             <div className="price-sub-row">

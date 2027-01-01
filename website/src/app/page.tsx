@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AppleIcon } from "@/components/AppleIcon";
 import { ArchitectureCapsule } from "@/components/ArchitectureCapsule";
 import { DailyFlow } from "@/components/DailyFlow";
 import { DownloadSplit } from "@/components/DownloadSplit";
@@ -27,6 +28,7 @@ export default async function HomePage() {
               </p>
               <div className="btn-row btn-row-center">
                 <Link className="btn btn-dark" href="/download/">
+                  <AppleIcon size={16} />
                   Download for macOS
                 </Link>
                 <Link className="btn btn-ghost" href="/guide/">
