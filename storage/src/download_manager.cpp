@@ -1,9 +1,7 @@
 #include "telegram_drive/storage/download_manager.hpp"
 
 #include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include "telegram_drive/platform.hpp"
 
 #include "telegram_drive/storage/sha256.hpp"
 
@@ -50,7 +48,7 @@ DownloadManager::DownloadManager(
 )
     : backend_(backend), staging_(staging), tempDir_(std::move(tempDir)) {
     std::filesystem::create_directories(tempDir_);
-    ::chmod(tempDir_.c_str(), 0700);
+    platform::restrictiveChmod(tempDir_.string(), 0700);
 }
 
 FsError DownloadManager::mapStorageError(StorageError error) noexcept {
@@ -137,14 +135,11 @@ Status DownloadManager::ensureAvailable(const DownloadTask& task) {
 }
 
 Status DownloadManager::performDownload(const DownloadTask& task) {
-    std::string tmpl = (tempDir_ / ".tgdrive-dl-XXXXXX").string();
-    const int fd = ::mkstemp(tmpl.data());
-    if (fd < 0) {
+    const auto tempPath = platform::createUniqueTempFile(tempDir_, ".tgdrive-dl-");
+    if (!tempPath.has_value()) {
         return Status::fail(FsError::IoError);
     }
-    ::fchmod(fd, 0600);
-    ::close(fd);
-    TempFileGuard tempGuard(tmpl);
+    TempFileGuard tempGuard(*tempPath);
 
     const auto dlResult = backend_.download(DownloadRequest{
         .id = RemoteFileId{task.chatId, task.messageId},
@@ -154,11 +149,15 @@ Status DownloadManager::performDownload(const DownloadTask& task) {
         return Status::fail(mapStorageError(dlResult.error()));
     }
 
-    struct stat st {};
-    if (::lstat(tempGuard.path().c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+    std::error_code ec;
+    const auto fstatus = std::filesystem::symlink_status(tempGuard.path(), ec);
+    if (ec || !std::filesystem::is_regular_file(fstatus)) {
         return Status::fail(FsError::IoError);
     }
-    const auto actualSize = static_cast<std::uint64_t>(st.st_size);
+    const auto actualSize = static_cast<std::uint64_t>(std::filesystem::file_size(tempGuard.path(), ec));
+    if (ec) {
+        return Status::fail(FsError::IoError);
+    }
     if (task.expectedSizeBytes > 0 && actualSize != task.expectedSizeBytes) {
         return Status::fail(FsError::IoError);
     }
