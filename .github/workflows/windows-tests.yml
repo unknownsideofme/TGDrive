@@ -1,0 +1,76 @@
+name: Windows Portable Core Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "CMakeLists.txt"
+      - "core/**"
+      - "metadata/**"
+      - "storage/**"
+      - "ipc/**"
+      - "telegram-service/**"
+      - "tests/unit/**"
+      - ".github/workflows/windows-tests.yml"
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "core/**"
+      - "metadata/**"
+      - "storage/**"
+      - "ipc/**"
+      - "telegram-service/**"
+      - "tests/unit/**"
+      - ".github/workflows/windows-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: Pytest (Windows Python 3.11)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: telegram-service
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: telegram-service/pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run pytest
+        run: pytest -v
+
+  cpp-portable:
+    name: Portable C++ Tests (MSVC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install vcpkg dependencies
+        shell: pwsh
+        run: |
+          vcpkg install sqlite3 gtest nlohmann-json pkgconf --triplet x64-windows
+
+      - name: Configure, build, and test portable C++ targets
+        shell: pwsh
+        run: |
+          cmake -S . -B build -DTGDRIVE_BUILD_FUSE=OFF `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows
+          cmake --build build --config Release -j
+          ctest --test-dir build -C Release --output-on-failure
