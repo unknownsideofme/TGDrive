@@ -9,8 +9,8 @@ export function DownloadSplit({ release }: { release: ReleaseInfo }) {
   const platforms = getPlatforms(release.version);
   const cardItems = [
     `${release.dmg.name} (${release.dmg.sizeLabel})`,
-    `${release.zip.name} (${release.zip.sizeLabel})`,
-    "SHA-256 checksums fetched from GitHub",
+    "Windows (WinFsp build) — Coming soon",
+    "SHA-256 checksum fetched from GitHub",
     "No Python, Homebrew, or git clone needed",
   ];
 
@@ -64,7 +64,7 @@ export function DownloadSplit({ release }: { release: ReleaseInfo }) {
               Download .dmg ({release.version}) →
             </a>
             <div className="price-sub-row">
-              Need checksums or .zip? <Link href="/download/">View all downloads</Link>
+              Need checksums or Windows updates? <Link href="/download/">View download page</Link>
             </div>
           </div>
         </RevealGroup>

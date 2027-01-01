@@ -13,7 +13,6 @@ export interface ReleaseInfo {
   version: string;
   tagUrl: string;
   dmg: ReleaseAsset;
-  zip: ReleaseAsset;
 }
 
 interface GitHubAsset {
@@ -59,7 +58,7 @@ function fallbackAsset(name: string, label: string): ReleaseAsset {
 
 function toReleaseAsset(
   assets: GitHubAsset[],
-  matchExt: ".dmg" | ".zip",
+  matchExt: ".dmg",
   label: string
 ): ReleaseAsset {
   const found = assets.find(
@@ -116,7 +115,6 @@ export function getLatestRelease(): Promise<ReleaseInfo> {
       version: data.tag_name.trim(),
       tagUrl: isSafeReleaseUrl(data.html_url) ? data.html_url : RELEASES_URL,
       dmg: toReleaseAsset(assets, ".dmg", "macOS Disk Image (.dmg)"),
-      zip: toReleaseAsset(assets, ".zip", "macOS Archive (.zip)"),
     };
   })();
 

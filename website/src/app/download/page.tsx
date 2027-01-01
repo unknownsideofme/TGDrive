@@ -3,24 +3,25 @@ import Link from "next/link";
 import { AppleIcon } from "@/components/AppleIcon";
 import { CodeRow } from "@/components/CodeRow";
 import { RevealGroup } from "@/components/RevealGroup";
+import { WindowsIcon } from "@/components/WindowsIcon";
 import { getPlatforms, ISSUES_URL, QUARANTINE_COMMAND, SPECS } from "@/data/site";
 import { getLatestRelease } from "@/lib/github-release";
 
 export async function generateMetadata(): Promise<Metadata> {
   const release = await getLatestRelease();
   return {
-    title: `Get TGDrive — Download ${release.version} for macOS Apple Silicon`,
-    description: `Download TGDrive ${release.version} (.dmg or .zip) for macOS Apple Silicon with SHA-256 checksums fetched directly from GitHub Releases.`,
+    title: `Get TGDrive — Download ${release.version} for macOS`,
+    description: `Download TGDrive ${release.version} (.dmg) for macOS Apple Silicon with SHA-256 checksum fetched from GitHub Releases. Windows coming soon.`,
     openGraph: {
       title: `Get TGDrive ${release.version} for macOS`,
       description:
-        "Direct GitHub Release downloads with verified SHA-256 checksums. No Python, Homebrew, or compiler required.",
+        "Direct GitHub Release download with verified SHA-256 checksum. Windows, Android, and iOS coming soon.",
       images: [{ url: "/assets/og-preview.png", width: 1200, height: 630, alt: "TGDrive" }],
     },
     twitter: {
       card: "summary_large_image",
       title: `Get TGDrive ${release.version} for macOS`,
-      description: "Direct GitHub Release downloads with verified SHA-256 checksums.",
+      description: "Direct GitHub Release download with verified SHA-256 checksum.",
       images: ["/assets/og-preview.png"],
     },
   };
@@ -50,20 +51,26 @@ export default async function DownloadPage() {
           <RevealGroup>
             <div className="download-grid">
               <article className="panel-card panel-card-primary">
-                <h2>{release.dmg.label}</h2>
+                <div className="panel-card-head">
+                  <h2 className="panel-card-title">
+                    <AppleIcon size={20} />
+                    macOS (.dmg)
+                  </h2>
+                  <span className="status-pill mono">{release.version}</span>
+                </div>
                 <p>
-                  Recommended. Includes <code>TGDrive.app</code>, an Applications drag link, and
-                  quick setup notes. Size: <span className="mono">{release.dmg.sizeLabel}</span>.
+                  Standalone Apple Silicon app (<code>TGDrive.app</code>) with an Applications drag
+                  link. Size: <span className="mono">{release.dmg.sizeLabel}</span>.
                 </p>
                 <div className="btn-row">
                   <a
-                    className="btn btn-teal"
+                    className="btn btn-dark"
                     href={release.dmg.url}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
                     <AppleIcon size={15} />
-                    Download .dmg
+                    Download for macOS
                   </a>
                   <Link className="btn btn-ghost" href="/guide/">
                     How to Use
@@ -83,40 +90,32 @@ export default async function DownloadPage() {
               </article>
 
               <article className="panel-card">
-                <h2>{release.zip.label}</h2>
+                <div className="panel-card-head">
+                  <h2 className="panel-card-title">
+                    <WindowsIcon size={19} />
+                    Windows
+                  </h2>
+                  <span className="status-pill status-pill-soft">Coming soon</span>
+                </div>
                 <p>
-                  Same standalone <code>TGDrive.app</code> bundle packed cleanly without AppleDouble
-                  clutter. Size: <span className="mono">{release.zip.sizeLabel}</span>.
+                  Native Windows build powered by WinFsp and the same C++20 engine + SQLite core.
+                  Follow milestone progress on GitHub.
                 </p>
                 <div className="btn-row">
-                  <a
-                    className="btn btn-white"
-                    href={release.zip.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Download .zip
-                  </a>
+                  <button className="btn btn-coming-soon" type="button" disabled>
+                    <WindowsIcon size={15} />
+                    Download for Windows
+                  </button>
                   <a
                     className="btn btn-ghost"
-                    href={release.tagUrl}
+                    href={ISSUES_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Release Notes
+                    Track Progress
                   </a>
                 </div>
-                {release.zip.sha256 ? (
-                  <CodeRow value={release.zip.sha256} label="Copy SHA-256" isChecksum />
-                ) : (
-                  <p className="platform-note">
-                    Checksum published on{" "}
-                    <a href={release.tagUrl} target="_blank" rel="noopener noreferrer">
-                      GitHub Releases
-                    </a>
-                    .
-                  </p>
-                )}
+                <p className="platform-note">Coming soon · Windows 10/11 (x64 &amp; ARM64)</p>
               </article>
             </div>
 
