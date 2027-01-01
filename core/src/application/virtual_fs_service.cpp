@@ -358,7 +358,8 @@ Result<std::string> VirtualFsService::readLink(std::string_view path) const {
 }
 
 Status VirtualFsService::createSymlink(std::string_view target, std::string_view linkPath) {
-    if (target.empty() || target.size() > 4096 || target.find('\0') != std::string_view::npos) {
+    constexpr std::size_t kMaxSymlinkTargetBytes = 1024;
+    if (target.empty() || target.size() > kMaxSymlinkTargetBytes || target.find('\0') != std::string_view::npos) {
         return Status::fail(FsError::InvalidPath);
     }
 

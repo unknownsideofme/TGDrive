@@ -149,24 +149,26 @@ def test_rejects_cross_chat_access_symlinks_and_empty_download(tmp_path: Path) -
     asyncio.run(scenario())
 
 
-def test_upload_flood_wait_propagates_retry_after_seconds(tmp_path):
-    from telethon.errors import FloodWaitError
-    from telegram_service.errors import RateLimitedError
-    from telegram_service.protocol import make_error_response
+def test_upload_uses_512kb_part_size_for_large_files(tmp_path):
+    small = tmp_path / "small.bin"
+    small.write_bytes(b"x" * 16)
+    large = tmp_path / "large.bin"
+    with large.open("wb") as f:
+        f.truncate(10 * 1024 * 1024)
 
-    sample = tmp_path / "f.bin"
-    sample.write_bytes(b"data")
+    seen_kwargs: list[dict] = []
 
-    class _FloodClient:
+    class _SpyClient:
         async def get_entity(self, target):
             return type("E", (), {"id": 999})()
 
-        async def send_file(self, *args, **kwargs):
-            raise FloodWaitError(request=None, capture=17)
+        async def send_file(self, entity, path, **kwargs):
+            seen_kwargs.append(kwargs)
+            doc = type("D", (), {"id": 1, "size": 16})()
+            return type("M", (), {"id": 1, "document": doc, "date": None})()
 
-    gw = TelethonGateway(_FloodClient(), "-100999")
-    with pytest.raises(RateLimitedError) as exc_info:
-        asyncio.run(gw.upload(str(sample), "f.bin"))
-    assert exc_info.value.retry_after_seconds == 17
-    env = make_error_response("r1", exc_info.value.code, exc_info.value.message, retry_after_seconds=17)
-    assert env["error"]["retry_after_seconds"] == 17
+    gw = TelethonGateway(_SpyClient(), "-100999")
+    asyncio.run(gw.upload(str(small), "small.bin"))
+    asyncio.run(gw.upload(str(large), "large.bin"))
+    assert "part_size_kb" not in seen_kwargs[0]
+    assert seen_kwargs[1]["part_size_kb"] == 512

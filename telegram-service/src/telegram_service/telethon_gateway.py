@@ -89,13 +89,14 @@ class TelethonGateway:
         if os.path.islink(local_path) or not os.path.isfile(local_path):
             raise InvalidRequestError(f"Local file does not exist or is a symlink: {local_path}")
         entity = await self._resolve_channel()
+        send_kwargs: dict[str, Any] = {
+            "force_document": True,
+            "attributes": [DocumentAttributeFilename(os.path.basename(filename))],
+        }
+        if os.path.getsize(local_path) >= 10 * 1024 * 1024:
+            send_kwargs["part_size_kb"] = 512
         try:
-            message = await self._client.send_file(
-                entity,
-                local_path,
-                force_document=True,
-                attributes=[DocumentAttributeFilename(os.path.basename(filename))],
-            )
+            message = await self._client.send_file(entity, local_path, **send_kwargs)
         except (AuthKeyUnregisteredError, UnauthorizedError) as exc:
             raise AuthRequiredError("Telegram authentication required") from exc
         except FloodWaitError as exc:
