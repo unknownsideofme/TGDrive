@@ -6,6 +6,7 @@
 #include <functional>
 #include <mutex>
 #include <queue>
+#include <unordered_set>
 #include <thread>
 #include <vector>
 
@@ -44,6 +45,7 @@ public:
     UploadManager& operator=(const UploadManager&) = delete;
 
     [[nodiscard]] bool enqueue(UploadTask task) override;
+    [[nodiscard]] bool isActive(std::string_view fileId) const override;
     void waitForIdle();
     void stop();
 
@@ -61,10 +63,11 @@ private:
     ShouldSkipFn shouldSkip_;
     SleepFn sleepFn_;
 
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::condition_variable idleCv_;
     std::queue<UploadTask> queue_;
+    std::unordered_set<std::string> activeIds_;
     std::size_t inFlight_ = 0;
     bool stopping_ = false;
     std::vector<std::thread> workers_;

@@ -84,6 +84,7 @@ public:
     );
     [[nodiscard]] bool isFileDeleted(std::string_view fileId) const;
     [[nodiscard]] bool isFileEvictable(std::string_view fileId) const;
+    std::size_t feedPendingUploads(std::size_t maxItems = 64);
 
 private:
     static void defaultTransaction(const std::function<void()>& fn);

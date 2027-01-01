@@ -66,6 +66,7 @@ public:
     virtual ~IUploadScheduler() = default;
 
     [[nodiscard]] virtual bool enqueue(UploadTask task) = 0;
+    [[nodiscard]] virtual bool isActive(std::string_view /*fileId*/) const { return false; }
 };
 
 class IFileDownloader {
