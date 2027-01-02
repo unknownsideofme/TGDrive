@@ -34,7 +34,7 @@ function buildCsp(scriptHashes) {
     `script-src ${scriptSrc}`,
     // Framer Motion writes inline transform/opacity style attributes at runtime.
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://api.producthunt.com",
     "font-src 'self'",
     "connect-src 'self'",
     "object-src 'none'",

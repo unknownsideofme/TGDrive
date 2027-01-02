@@ -1572,3 +1572,33 @@ pre,
   align-items: center;
   gap: 0.55rem;
 }
+
+.ph-badge-wrap {
+  display: flex;
+  justify-content: center;
+}
+
+.ph-badge-link {
+  display: inline-block;
+  border-radius: 10px;
+  transition: transform var(--duration-fast) var(--ease-silk),
+              opacity var(--duration-fast) var(--ease-silk);
+}
+
+.ph-badge-link:hover {
+  transform: translateY(-1px);
+  opacity: 0.94;
+}
+
+.ph-badge-link img {
+  width: 220px;
+  height: auto;
+}
+
+.ph-badge-hero {
+  margin-top: 1.1rem;
+}
+
+.ph-badge-bottom {
+  margin-top: 2rem;
+}

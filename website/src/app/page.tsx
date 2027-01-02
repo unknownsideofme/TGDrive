@@ -6,6 +6,7 @@ import { DownloadSplit } from "@/components/DownloadSplit";
 import { HeroStage } from "@/components/HeroStage";
 import { JsonLd } from "@/components/JsonLd";
 import { OwnershipOverview } from "@/components/OwnershipOverview";
+import { ProductHuntBadge } from "@/components/ProductHuntBadge";
 import { RevealGroup } from "@/components/RevealGroup";
 import { REPO_URL, SITE_URL } from "@/data/site";
 import { getLatestRelease } from "@/lib/github-release";
@@ -63,6 +64,7 @@ export default async function HomePage() {
               <p className="hero-platform-note">
                 Coming soon for Windows and mobile devices (Android &amp; iOS).
               </p>
+              <ProductHuntBadge className="ph-badge-hero" />
             </RevealGroup>
           </div>
 
@@ -98,6 +100,7 @@ export default async function HomePage() {
                 C++20 filesystem engine · SQLite v5 metadata · Isolated Telethon service
               </figcaption>
             </figure>
+            <ProductHuntBadge className="ph-badge-bottom" />
           </RevealGroup>
         </div>
       </section>
